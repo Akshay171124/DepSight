@@ -1,7 +1,7 @@
 pattern_id: common_module_extraction
 title: Extract Shared Code to Common Module
 anti_pattern: circular_dependency
-refactoring_strategy: extract_common
+refactoring_strategy: extract_shared_module
 complexity: medium
 framework: generic
 

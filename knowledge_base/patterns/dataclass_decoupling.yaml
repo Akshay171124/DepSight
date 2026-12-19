@@ -108,7 +108,7 @@ step_by_step:
   - Services get dependencies via injection
 
 dataclass_features:
-  - @dataclass decorator
+  - "@dataclass decorator"
   - Automatic __init__, __repr__, __eq__
   - Default values with field()
   - frozen=True for immutability

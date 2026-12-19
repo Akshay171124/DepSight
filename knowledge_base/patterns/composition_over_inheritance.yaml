@@ -14,7 +14,7 @@ symptoms:
   - Deep inheritance hierarchies
   - Multiple inheritance complications
   - Child classes import parent from different module
-  - "Diamond problem" in inheritance
+  - '"Diamond problem" in inheritance'
   - Fragile base class problem
 
 solution_description: |
