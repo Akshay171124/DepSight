@@ -164,7 +164,10 @@ class DualKnowledgeRAG:
     """RAG system with persistent database support (42k+ code chunks)."""
     
     DEFAULT_PERSISTENT_DB = Path(__file__).parent.parent.parent / "persistent_db"
-    
+    # Cap on knowledge-base chunks embedded at query time when no
+    # code_embeddings.pkl exists (keeps start-up time bounded).
+    MAX_ONDEMAND_EMBEDDINGS = 5000
+
     def __init__(
         self, 
         persist_dir: Optional[Path] = None,
@@ -182,7 +185,8 @@ class DualKnowledgeRAG:
         self._persistent_chunks: list[CodeChunk] = []
         self._persistent_embeddings: list[list[float]] = []
         self._persistent_loaded = False
-        
+        self._persistent_total = 0  # chunks in code_chunks.pkl, before sampling
+
         self._user_chunks: list[CodeChunk] = []
         self._user_embeddings: list[list[float]] = []
         
@@ -265,6 +269,8 @@ class DualKnowledgeRAG:
                 logger.warning("Persistent database is empty")
                 return False
             
+            self._persistent_total = len(all_chunks)
+
             # Set the source for each chunk
             for chunk in all_chunks:
                 chunk.source = "persistent_db"
@@ -321,26 +327,31 @@ class DualKnowledgeRAG:
             return False
     
     def _ensure_persistent_embeddings(self):
-        """Compute embeddings for persistent chunks if not already loaded."""
+        """Compute embeddings for persistent chunks if not already loaded.
+
+        At most MAX_ONDEMAND_EMBEDDINGS chunks are embedded. Chunks beyond the
+        cap are dropped from the searchable set, so every searchable chunk has
+        exactly one embedding.
+        """
         if self._persistent_chunks and not self._persistent_embeddings:
-            # Limit embedding computation to avoid timeout on GCP
-            max_embeddings = 5000  # Limit to prevent timeout
-            chunks_to_embed = self._persistent_chunks[:max_embeddings] if len(self._persistent_chunks) > max_embeddings else self._persistent_chunks
-            
-            if len(chunks_to_embed) < len(self._persistent_chunks):
-                print(f"⚠️ Computing embeddings for {len(chunks_to_embed):,} chunks (limited from {len(self._persistent_chunks):,} for speed)...")
+            max_embeddings = self.MAX_ONDEMAND_EMBEDDINGS
+            if len(self._persistent_chunks) > max_embeddings:
+                print(f"⚠️ Computing embeddings for {max_embeddings:,} chunks (limited from "
+                      f"{len(self._persistent_chunks):,} for speed); the rest will not be searched...")
+                self._persistent_chunks = self._persistent_chunks[:max_embeddings]
+                self.stats["persistent_chunks_loaded"] = len(self._persistent_chunks)
             else:
-                print(f"Computing embeddings for {len(chunks_to_embed):,} persistent chunks...")
-            
-            texts = [c.to_embedding_text() for c in chunks_to_embed]
+                print(f"Computing embeddings for {len(self._persistent_chunks):,} persistent chunks...")
+
+            texts = [c.to_embedding_text() for c in self._persistent_chunks]
             embeddings = self.encoder.encode(texts, show_progress=True)
             self._persistent_embeddings = embeddings.tolist()
-            
-            # Pad with empty embeddings for remaining chunks (they'll be computed on-demand)
-            if len(chunks_to_embed) < len(self._persistent_chunks):
-                self._persistent_embeddings.extend([[]] * (len(self._persistent_chunks) - len(chunks_to_embed)))
-            
-            # Save for future use
+
+            # Cache only a complete set. The loader matches embeddings to
+            # code_chunks.pkl by position, so a partial or sampled set would be
+            # misaligned with the chunks on the next load.
+            if len(self._persistent_embeddings) != self._persistent_total:
+                return
             embeddings_file = self.DEFAULT_PERSISTENT_DB / "code_embeddings.pkl"
             try:
                 with open(embeddings_file, 'wb') as f:
