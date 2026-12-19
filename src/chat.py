@@ -223,4 +223,4 @@ Question: {question}"""
             except KeyboardInterrupt:
                 break
             except Exception as e:
-                self.console.print(f"[red]Error: {e}[/red]")
+                self.console.print(f"[red]Error: {type(e).__name__}: {e}[/red]")
