@@ -95,7 +95,7 @@ A minimal FastAPI app, not used by the UI or the deployment config:
 - **Embedding model:** sentence-transformers `all-MiniLM-L6-v2`. It runs on CUDA if available, otherwise on the CPU.
 - **Vector store:** none. Embeddings are kept in memory and ranked by cosine similarity with numpy. `DualKnowledgeRAG` has a ChromaDB code path, but every caller disables it and it never stores or queries anything.
 - **How retrieval is used:** for each chat question, the top 5 code chunks and top 2 patterns are inserted into the prompt sent to Ollama. `cdd explain` builds its query from the cycle (files, chain, severity) and inserts the top-scoring code chunks (twice as many as there are files in the cycle, at most 10) plus the top 3 patterns. The prompts ask the model to cite the patterns they rely on.
-- **Django corpus embeddings:** `persistent_db/code_embeddings.pkl` is not in the repository. Without it, the first query embeds only the first 5,000 corpus chunks, and only those are searched. Run `python -m src.database.precompute_embeddings` once to embed and cache all of them.
+- **Django corpus embeddings:** `persistent_db/code_embeddings.pkl` is not in the repository. Without it, the first query embeds 5,000 chunks spread evenly across the corpus, and only those are searched. Run `python -m src.database.precompute_embeddings` once to embed and cache all of them.
 
 ### LLM backend (`src/llm/`)
 
@@ -184,7 +184,7 @@ docker compose exec ollama ollama pull codellama:13b
 # open http://localhost:8501
 ```
 
-Both services reserve an NVIDIA GPU, so this setup expects a host with the NVIDIA Container Toolkit. Helper scripts: `start.sh` (starts Ollama, pulls `codellama:7b`, builds the app), `run.sh <cdd args>` (runs the CLI inside the container) and `stop.sh`.
+Both services reserve an NVIDIA GPU, so this setup expects a host with the NVIDIA Container Toolkit. Helper scripts: `start.sh` (starts Ollama, pulls `codellama:13b`, builds the app), `run.sh <cdd args>` (runs the CLI inside the container) and `stop.sh`.
 
 ### Google Cloud (`deploy.sh`)
 
@@ -196,7 +196,7 @@ Both services reserve an NVIDIA GPU, so this setup expects a host with the NVIDI
 
 ### Older files in `deploy/`
 
-`deploy/Dockerfile` (a `python:3.11-slim` image whose default command is the CLI's `--help`), `deploy/docker-compose.yml` (Ollama, ChromaDB and the CLI image) and `deploy/gcp/startup.sh` come from an earlier setup. The application never connects to the ChromaDB service, and `deploy/gcp/startup.sh` clones a placeholder repository URL.
+`deploy/Dockerfile` (a `python:3.11-slim` image whose default command is the CLI's `--help`), `deploy/docker-compose.yml` (Ollama, ChromaDB and the CLI image) and `deploy/gcp/startup.sh` come from an earlier setup. The application never connects to the ChromaDB service. `deploy/gcp/startup.sh` clones this repository and starts that older stack; nothing else in the repo calls it.
 
 ## Project structure
 
@@ -246,7 +246,7 @@ This repository is a fork of [ritikmahy5/Code-Circular-Dependency-Detection](htt
 - The severity level from the analyzer and the 0–100 score from `SeverityScorer` use different rules and can disagree. For example, one cycle can be labelled `CRITICAL` while scoring 52.6.
 
 **LLM and RAG**
-- Without `persistent_db/code_embeddings.pkl` (not committed), only the first 5,000 of the 42,660 Django chunks are searchable. They come from the start of the file rather than a spread across the corpus.
+- Without `persistent_db/code_embeddings.pkl` (not committed), only 5,000 of the 42,660 Django chunks (an even spread) are searchable.
 - `persistent_db/metadata.json` still lists 4 patterns; the knowledge base now has 37.
 - The persistent store and embeddings are loaded with `pickle`, so only use database files you trust.
 - Ollama requests use a fixed 120-second timeout (`src/llm/ollama.py`) that can't be configured. On a machine with little free memory, a large model can exceed it; the error then shows as `ReadTimeout`.
@@ -261,5 +261,5 @@ This repository is a fork of [ritikmahy5/Code-Circular-Dependency-Detection](htt
 
 **Project hygiene**
 - No code loads `.env` files; the variables in `.env.example` must be exported in the shell.
-- In `deploy.sh`, the Compute Engine option boots Container-Optimized OS, which has no `apt-get`, but `deploy/gcp-startup.sh` calls `apt-get`. `start.sh` pulls `codellama:7b`, while the code defaults to `codellama:13b`.
+- In `deploy.sh`, the Compute Engine option boots Container-Optimized OS, which has no `apt-get`, but `deploy/gcp-startup.sh` calls `apt-get`.
 - Several older docs (`GCP_DEPLOYMENT.md`, `DEPLOYMENT_QUICKSTART.md`, `GPU_OPTIMIZATION.md`, `docs/architecture.txt`) were not checked against the code; `docs/architecture.txt`, for example, names FAISS as the vector store.
