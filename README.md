@@ -74,7 +74,7 @@ A Streamlit app with five tabs:
 1. **Input:** analyze a GitHub repository (shallow `git clone`, with sample repos for Django, FastAPI, Flask and Requests), an uploaded `.py` or `.zip`, a local directory path, or one of the fixtures in `tests/fixtures/`.
 2. **Analysis:** list of cycles with filters (severity, size) and sorting. Each cycle shows its module path, severity metrics and a "View Code Context" button.
 3. **Visualization:** the interactive dependency graph, with an HTML download.
-4. **Fix Suggestions:** pick a cycle and a strategy. The LLM rewrites the importing files to use a lazy import or a `TYPE_CHECKING` guard and shows a unified diff. **"Apply Fix" overwrites the file on disk with the LLM output.**
+4. **Fix Suggestions:** pick a cycle and a strategy. The LLM rewrites the importing files to use a lazy import or a `TYPE_CHECKING` guard and shows a unified diff. Files over 5,000 characters are skipped, with a note saying so. The "Apply Fix" button currently has no effect (see [Known limitations](#known-limitations)).
 5. **AI Assistant:** chat about the analyzed project. Answers show which code chunks and patterns were retrieved, with GitHub links. A checkbox (off by default) also loads a sample of the Django corpus.
 
 ### API (`src/web/app.py`)
@@ -165,7 +165,7 @@ uvicorn src.web.app:app --reload          # http://localhost:8000, docs at /docs
 ### Tests
 
 ```bash
-pytest                                   # 19 tests; no Ollama or model download needed
+pytest                                   # 22 tests; no Ollama or model download needed
 ```
 
 ## Deployment
@@ -243,24 +243,23 @@ This repository is a fork of [ritikmahy5/Code-Circular-Dependency-Detection](htt
 - Absolute imports are resolved relative to the folder you analyze, so a project whose packages live under a subfolder (for example a `src/` layout) can come out with missing edges.
 - `from package import name` always points to `package/__init__.py`, even when `name` is a submodule.
 - Each strongly connected component is reported as one cycle with one example chain. A large component may contain several distinct loops, and they are not listed separately.
-- The CLI lists cycles from lowest to highest severity, although the code comments say the reverse.
 - The severity level from the analyzer and the 0–100 score from `SeverityScorer` use different rules and can disagree. For example, one cycle can be labelled `CRITICAL` while scoring 52.6.
 
 **LLM and RAG**
 - Without `persistent_db/code_embeddings.pkl` (not committed), only the first 5,000 of the 42,660 Django chunks are searchable. They come from the start of the file rather than a spread across the corpus.
 - `persistent_db/metadata.json` still lists 4 patterns; the knowledge base now has 37.
 - The persistent store and embeddings are loaded with `pickle`, so only use database files you trust.
-- LLM fixes rewrite whole files, from at most the first 5,000 characters of each, and "Apply Fix" writes them to disk without checking them. The "Extract Interface" and "Merge Modules" strategies produce no fixes.
+- Ollama requests use a fixed 120-second timeout (`src/llm/ollama.py`) that can't be configured. On a machine with little free memory, a large model can exceed it; the error then shows as `ReadTimeout`.
+- The auto-fixer replaces whole files with the LLM's output, so it only handles files up to 5,000 characters. The "Extract Interface" and "Merge Modules" strategies produce no fixes.
 
 **Web UI and API**
 - These sidebar settings are shown but not used: LLM provider, model, API key, explanation detail, minimum cycle size, include test files, track external dependencies. OpenAI and Claude are not implemented.
-- The Analysis tab's "Complexity" and "Priority" badges compare the 0–100 score against thresholds of 4–8, as if it were out of 10, so nearly every cycle is shown as "High"/"Critical".
+- "Apply Fix" in the Fix Suggestions tab does nothing: the button is created inside the "Generate Automated Fix" button's block, so the click's rerun never reaches it. Calling `AutoFixer.apply_fixes(..., dry_run=False)` from Python does write the files.
 - The app uses `st.components.v1.html`, which Streamlit has marked for removal. `requirements.txt` sets no upper bound on Streamlit's version.
 - The "Local Directory" input reads any path on the machine running the app, so be careful when deploying it publicly.
 - `POST /analyze` in the FastAPI app is not implemented.
 
 **Project hygiene**
-- `requirements.txt` lists `anthropic`, `pyvis` and `astunparse`, but nothing imports them. `pandas` is imported but only arrives as a Streamlit dependency. `setup.py` adds `chromadb`, which is unused.
-- `.env.example` lists `CHROMA_HOST`, `ANTHROPIC_API_KEY` and `LOG_LEVEL`, which the code never reads, and no code loads `.env` files.
+- No code loads `.env` files; the variables in `.env.example` must be exported in the shell.
 - In `deploy.sh`, the Compute Engine option boots Container-Optimized OS, which has no `apt-get`, but `deploy/gcp-startup.sh` calls `apt-get`. `start.sh` pulls `codellama:7b`, while the code defaults to `codellama:13b`.
 - Several older docs (`GCP_DEPLOYMENT.md`, `DEPLOYMENT_QUICKSTART.md`, `GPU_OPTIMIZATION.md`, `docs/architecture.txt`) were not checked against the code; `docs/architecture.txt`, for example, names FAISS as the vector store.
