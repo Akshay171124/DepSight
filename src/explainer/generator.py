@@ -65,10 +65,10 @@ class CycleExplainer:
         # Build query for RAG retrieval
         query = self._build_query(cycle)
         
-        # Retrieve context
+        # Retrieve context. Callers index only the cycle's files as project
+        # chunks, so no per-file filter is needed here.
         context = self.rag.retrieve(
             query=query,
-            file_filter=cycle.files,
             n_code=min(10, len(cycle.files) * 2),
             n_patterns=3,
         )
