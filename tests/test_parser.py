@@ -71,18 +71,18 @@ class TestStructureAwareChunker:
     def test_chunk_class(self, temp_project):
         """Test chunking a class definition."""
         test_file = temp_project / "test.py"
-        test_file.write_text("""
+        test_file.write_text('''
 class MyClass:
     """A test class."""
-    
+
     class_attr = 42
-    
+
     def method_one(self):
         return 1
-    
+
     def method_two(self, x: int) -> int:
         return x + 1
-""")
+''')
         
         chunker = StructureAwareChunker()
         chunks = chunker.chunk_file(test_file)
