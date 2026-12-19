@@ -83,9 +83,10 @@ class CycleAnalyzer:
                         cycle_info = self._create_simple_cycle(cycle_id, node, successor)
                         self._cycles.append(cycle_info)
         
-        # Sort by severity (highest first)
+        # Sort by severity (highest first). SeverityLevel is declared from
+        # LOW to CRITICAL, so a higher index means more severe.
         self._cycles.sort(key=lambda c: (
-            -len(SeverityLevel) + list(SeverityLevel).index(c.severity),
+            -list(SeverityLevel).index(c.severity),
             -c.length,
             -c.centrality_score
         ))
