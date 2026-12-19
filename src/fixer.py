@@ -58,8 +58,13 @@ Return ONLY the complete fixed file content, no explanations:"""
 class AutoFixer:
     """Generates automatic fixes for circular dependencies."""
     
+    # Largest file sent to the LLM. The reply replaces the whole file, so a
+    # longer file is skipped rather than truncated (truncating would delete code).
+    MAX_FILE_CHARS = 5000
+
     def __init__(self):
         self.llm = get_llm()
+        self.skipped: list[str] = []  # reasons for files skipped by the last generate_fix call
     
     def _resolve_file_path(self, edge_from: str, project_path: Path) -> Optional[Path]:
         """Resolve file path from edge data, trying multiple strategies."""
@@ -98,7 +103,8 @@ class AutoFixer:
     ) -> list[CodeFix]:
         """Generate fixes for a cycle."""
         fixes = []
-        
+        self.skipped = []
+
         if not cycle.edge_details:
             return fixes
         
@@ -118,7 +124,14 @@ class AutoFixer:
                 content = file_path.read_text(encoding='utf-8')
             except Exception:
                 continue
-            
+
+            if len(content) > self.MAX_FILE_CHARS:
+                self.skipped.append(
+                    f"{file_path.name}: {len(content):,} characters is over the "
+                    f"{self.MAX_FILE_CHARS:,}-character limit for automated fixes"
+                )
+                continue
+
             line_num = edge.get('line', 0)
             
             # Get the import statement
@@ -145,13 +158,13 @@ class AutoFixer:
             # Generate fix using LLM
             if actual_strategy == FixStrategy.LAZY_IMPORT:
                 prompt = LAZY_IMPORT_PROMPT.format(
-                    file_content=content[:5000],  # Limit content size
+                    file_content=content,
                     line_number=line_num,
                     import_statement=import_stmt
                 )
             elif actual_strategy == FixStrategy.TYPE_CHECKING:
                 prompt = TYPE_CHECKING_PROMPT.format(
-                    file_content=content[:5000],
+                    file_content=content,
                     line_number=line_num,
                     import_statement=import_stmt
                 )
@@ -181,7 +194,7 @@ class AutoFixer:
                 ))
             except Exception as e:
                 # LLM call failed, skip this fix
-                print(f"LLM error generating fix: {e}")
+                print(f"LLM error generating fix: {type(e).__name__}: {e}")
                 continue
         
         return fixes
