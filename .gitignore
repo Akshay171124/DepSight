@@ -44,8 +44,8 @@ reports/
 .pytest_cache/
 .coverage
 htmlcov/
-test_*.py
-*_test.py
+/test_*.py
+/*_test.py
 verify_*.py
 
 # OS
