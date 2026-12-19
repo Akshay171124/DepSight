@@ -63,7 +63,7 @@ Built with Typer. The entry point is `cdd`; `python -m src.cli` works too.
 |---|---|---|
 | `analyze PATH` | `-o, --output FILE` (JSON) · `-v, --verbose` | Builds the graph, finds and scores cycles, and prints a table. `-v` lists every import in each cycle with its line number and `TYPE_CHECKING`/local flags. `-o` writes the results as JSON. |
 | `visualize PATH` | `-o, --output FILE` (default `dependency_graph.html`) | Writes an interactive HTML graph with files in cycles highlighted. The page loads vis-network from unpkg, so viewing it needs an internet connection. |
-| `explain PATH` | `-c, --cycle-id N` (default 1) · `-p, --patterns DIR` | Meant to produce an LLM explanation of one cycle. **Currently broken**; see [Known limitations](#known-limitations). |
+| `explain PATH` | `-c, --cycle-id N` (default 1) · `-p, --patterns DIR` | Asks the LLM to explain one cycle, using retrieved code and patterns: root cause, impact, a recommended fix citing patterns, a step-by-step plan and verification steps. It also loads the Django corpus (see [RAG pipeline](#rag-pipeline-srcrag-srcparserchunkerpy-srcknowledge)), so expect a slow first query on CPU. |
 | `chat PATH` | — | Interactive question-and-answer session about the project's cycles, using RAG and Ollama. Type `stats` to see index sizes, `quit` to exit. |
 | `init-patterns` | `-o, --output DIR` (default `knowledge_base/patterns`) | Writes three starter pattern YAML files. |
 
@@ -94,7 +94,8 @@ A minimal FastAPI app, not used by the UI or the deployment config:
   - *Optional Django corpus:* `persistent_db/code_chunks.pkl` holds 42,660 chunks from the Django repository, built by `python -m src.database.persistent_store`.
 - **Embedding model:** sentence-transformers `all-MiniLM-L6-v2`. It runs on CUDA if available, otherwise on the CPU.
 - **Vector store:** none. Embeddings are kept in memory and ranked by cosine similarity with numpy. `DualKnowledgeRAG` has a ChromaDB code path, but every caller disables it and it never stores or queries anything.
-- **How retrieval is used:** for each chat question, the top 5 code chunks and top 2 patterns are inserted into the prompt sent to Ollama. The prompts ask the model to cite the patterns it relies on.
+- **How retrieval is used:** for each chat question, the top 5 code chunks and top 2 patterns are inserted into the prompt sent to Ollama. `cdd explain` builds its query from the cycle (files, chain, severity) and inserts the top-scoring code chunks (twice as many as there are files in the cycle, at most 10) plus the top 3 patterns. The prompts ask the model to cite the patterns they rely on.
+- **Django corpus embeddings:** `persistent_db/code_embeddings.pkl` is not in the repository. Without it, the first query embeds only the first 5,000 corpus chunks, and only those are searched. Run `python -m src.database.precompute_embeddings` once to embed and cache all of them.
 
 ### LLM backend (`src/llm/`)
 
@@ -129,7 +130,7 @@ cdd visualize tests/fixtures/complex_cycle -o graph.html
 cdd analyze test_circular_project -v     # larger sample project with an 8-file cycle
 ```
 
-The first command that uses embeddings (`chat`, the AI Assistant) downloads `all-MiniLM-L6-v2` from Hugging Face.
+The first command that uses embeddings (`chat`, `explain`, the AI Assistant) downloads `all-MiniLM-L6-v2` from Hugging Face.
 
 ### LLM features (Ollama)
 
@@ -137,6 +138,7 @@ The first command that uses embeddings (`chat`, the AI Assistant) downloads `all
 ollama pull codellama:13b
 ollama serve                      # listens on http://localhost:11434
 cdd chat tests/fixtures/simple_cycle
+cdd explain tests/fixtures/simple_cycle --cycle-id 1
 ```
 
 To use another model or host, export the variables in your shell. The code does not read `.env` files.
@@ -146,7 +148,7 @@ export OLLAMA_MODEL=codellama:7b
 export OLLAMA_HOST=http://localhost:11434
 ```
 
-Without Ollama running, `chat` still starts and retrieves context, but each answer fails with `Error: All connection attempts failed`.
+Without Ollama running, `chat` and `explain` still retrieve context, but the LLM call fails with `All connection attempts failed`.
 
 ### Web UI
 
@@ -163,10 +165,8 @@ uvicorn src.web.app:app --reload          # http://localhost:8000, docs at /docs
 ### Tests
 
 ```bash
-pytest --ignore=tests/test_parser.py      # 11 tests
+pytest                                   # 19 tests; no Ollama or model download needed
 ```
-
-`tests/test_parser.py` currently fails to import because of a syntax error (see [Known limitations](#known-limitations)), which is why the command above skips it.
 
 ## Deployment
 
@@ -247,8 +247,7 @@ This repository is a fork of [ritikmahy5/Code-Circular-Dependency-Detection](htt
 - The severity level from the analyzer and the 0–100 score from `SeverityScorer` use different rules and can disagree. For example, one cycle can be labelled `CRITICAL` while scoring 52.6.
 
 **LLM and RAG**
-- `cdd explain` always fails: `CycleExplainer` passes an unsupported `file_filter` argument to `DualKnowledgeRAG.retrieve()`. The error is reported as a possible Ollama problem.
-- The precomputed embeddings for the Django corpus (`persistent_db/code_embeddings.pkl`) are not in the repository. Code paths that load more than 5,000 corpus chunks without that file pad the missing embeddings with empty lists, which numpy cannot turn into a matrix.
+- Without `persistent_db/code_embeddings.pkl` (not committed), only the first 5,000 of the 42,660 Django chunks are searchable. They come from the start of the file rather than a spread across the corpus.
 - `persistent_db/metadata.json` still lists 4 patterns; the knowledge base now has 37.
 - The persistent store and embeddings are loaded with `pickle`, so only use database files you trust.
 - LLM fixes rewrite whole files, from at most the first 5,000 characters of each, and "Apply Fix" writes them to disk without checking them. The "Extract Interface" and "Merge Modules" strategies produce no fixes.
@@ -261,7 +260,6 @@ This repository is a fork of [ritikmahy5/Code-Circular-Dependency-Detection](htt
 - `POST /analyze` in the FastAPI app is not implemented.
 
 **Project hygiene**
-- `tests/test_parser.py` has nested triple-quoted strings that cause a `SyntaxError` during collection.
 - `requirements.txt` lists `anthropic`, `pyvis` and `astunparse`, but nothing imports them. `pandas` is imported but only arrives as a Streamlit dependency. `setup.py` adds `chromadb`, which is unused.
 - `.env.example` lists `CHROMA_HOST`, `ANTHROPIC_API_KEY` and `LOG_LEVEL`, which the code never reads, and no code loads `.env` files.
 - In `deploy.sh`, the Compute Engine option boots Container-Optimized OS, which has no `apt-get`, but `deploy/gcp-startup.sh` calls `apt-get`. `start.sh` pulls `codellama:7b`, while the code defaults to `codellama:13b`.
