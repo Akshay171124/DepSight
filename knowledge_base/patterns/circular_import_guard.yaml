@@ -11,8 +11,8 @@ problem_description: |
   guard pattern can prevent the error.
 
 symptoms:
-  - ImportError: cannot import name 'X'
-  - AttributeError: module has no attribute
+  - "ImportError: cannot import name 'X'"
+  - "AttributeError: module has no attribute"
   - Import works in some orders but not others
   - Need quick fix for production issue
 

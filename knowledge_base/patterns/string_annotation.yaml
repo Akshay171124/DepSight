@@ -69,13 +69,13 @@ after_code: |
 
 step_by_step:
   - Identify type hints causing circular imports
-  - Option A: Wrap type names in quotes ('ClassName')
-  - Option B: Add `from __future__ import annotations` at top
+  - "Option A: Wrap type names in quotes ('ClassName')"
+  - "Option B: Add `from __future__ import annotations` at top"
   - Remove the circular import
   - Verify type checker still works (mypy, pyright)
 
 future_annotations:
-  - Add at top of file: `from __future__ import annotations`
+  - 'Add at top of file: `from __future__ import annotations`'
   - All annotations become strings automatically
   - No runtime evaluation of annotations
   - Default behavior in Python 3.11+
