@@ -33,6 +33,7 @@ class CodebaseChat:
         existing_graph: Optional[nx.DiGraph] = None,
         existing_cycles: Optional[list] = None,
         max_files_to_chunk: int = 50,  # Limit for speed
+        model: Optional[str] = None,  # Ollama model; default from OLLAMA_MODEL
     ):
         """
         Initialize CodebaseChat.
@@ -43,6 +44,7 @@ class CodebaseChat:
             existing_graph: Reuse graph from previous analysis (saves ~10s)
             existing_cycles: Reuse cycles from previous analysis
             max_files_to_chunk: Max files to chunk (0 = all, default 50 for speed)
+            model: Ollama model name; defaults to OLLAMA_MODEL
         """
         self.project_path = Path(project_path)
         self.console = Console()
@@ -85,7 +87,7 @@ class CodebaseChat:
         
         # Get LLM (lazy - just stores config)
         self.console.print("[dim]Connecting to LLM...[/dim]")
-        self.llm = get_llm()
+        self.llm = get_llm(model=model)
         
         # Show summary
         stats = self.rag.get_stats()

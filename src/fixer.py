@@ -62,8 +62,8 @@ class AutoFixer:
     # longer file is skipped rather than truncated (truncating would delete code).
     MAX_FILE_CHARS = 5000
 
-    def __init__(self):
-        self.llm = get_llm()
+    def __init__(self, model: Optional[str] = None):
+        self.llm = get_llm(model=model)
         self.skipped: list[str] = []  # reasons for files skipped by the last generate_fix call
     
     def _resolve_file_path(self, edge_from: str, project_path: Path) -> Optional[Path]:
@@ -209,10 +209,22 @@ class AutoFixer:
         return asyncio.run(self.generate_fix(cycle, project_path, strategy))
     
     def apply_fixes(self, fixes: list[CodeFix], dry_run: bool = True) -> dict:
-        """Apply fixes to files."""
+        """Apply fixes to files.
+
+        A fix whose code is not valid Python (for example, a reply that
+        contains prose or was cut off) is reported as an error and not written.
+        """
         results = {"applied": [], "skipped": [], "errors": []}
         
         for fix in fixes:
+            try:
+                ast.parse(fix.fixed_code)
+            except SyntaxError as e:
+                results["errors"].append({
+                    "file": fix.file_path,
+                    "error": f"LLM output is not valid Python (line {e.lineno}: {e.msg}); file left unchanged",
+                })
+                continue
             try:
                 if dry_run:
                     results["skipped"].append({

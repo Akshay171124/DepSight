@@ -19,18 +19,36 @@ class DependencyEdge:
     names: list[str] = field(default_factory=list)
 
 
+TEST_DIR_NAMES = {"tests", "test"}
+
+
+def is_test_file(rel_path: Path) -> bool:
+    """True for files in a tests/ or test/ directory, test_*.py, *_test.py and conftest.py."""
+    name = rel_path.name
+    return (
+        any(part in TEST_DIR_NAMES for part in rel_path.parts[:-1])
+        or name.startswith("test_")
+        or name.endswith("_test.py")
+        or name == "conftest.py"
+    )
+
+
 class DependencyGraphBuilder:
     """Builds a directed dependency graph from Python files."""
     
-    def __init__(self, project_root: Path):
+    def __init__(self, project_root: Path, exclude_tests: bool = False):
         self.project_root = project_root.resolve()
         self.resolver = ModuleResolver(project_root)
+        self.exclude_tests = exclude_tests
         self.graph = nx.DiGraph()
         self.edges: list[DependencyEdge] = []
     
+    def _included(self, path: Path) -> bool:
+        return not (self.exclude_tests and is_test_file(path.relative_to(self.project_root)))
+    
     def build(self) -> nx.DiGraph:
         """Build the complete dependency graph."""
-        python_files = self.resolver.get_all_python_files()
+        python_files = [f for f in self.resolver.get_all_python_files() if self._included(f)]
         
         # Add all files as nodes
         for file_path in python_files:
@@ -57,7 +75,7 @@ class DependencyGraphBuilder:
                 level=imp.level
             )
             
-            if resolved.is_internal and resolved.resolved_path:
+            if resolved.is_internal and resolved.resolved_path and self._included(resolved.resolved_path):
                 rel_target = str(resolved.resolved_path.relative_to(self.project_root))
                 
                 edge = DependencyEdge(
