@@ -16,8 +16,9 @@ from typer.testing import CliRunner
 
 from src.llm import AnthropicLLM, LLMError, LLMResponse, OllamaLLM, describe_error, get_llm
 from src.llm.claude import FALLBACK_BETA
+from src.llm.factory import web_providers
 
-ENV_VARS = ("ENVIRONMENT", "LLM_PROVIDER", "LLM_MAX_RETRIES", "OLLAMA_HOST", "OLLAMA_MODEL",
+ENV_VARS = ("ENVIRONMENT", "CDD_WEB_PROVIDERS", "LLM_PROVIDER", "LLM_MAX_RETRIES", "OLLAMA_HOST", "OLLAMA_MODEL",
             "OLLAMA_TIMEOUT", "ANTHROPIC_MODEL", "ANTHROPIC_TIMEOUT", "ANTHROPIC_EFFORT")
 
 
@@ -71,6 +72,24 @@ class TestFactory:
         monkeypatch.setenv("LLM_MAX_RETRIES", value)
         with pytest.raises(ValueError, match="LLM_MAX_RETRIES"):
             get_llm()
+
+
+class TestWebProviders:
+    """The web UI offers only what the operator allows."""
+
+    def test_default_is_only_the_configured_provider(self, monkeypatch):
+        assert web_providers() == ["ollama"]
+        monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+        assert web_providers() == ["anthropic"]
+
+    def test_allowlist_puts_default_first(self, monkeypatch):
+        monkeypatch.setenv("CDD_WEB_PROVIDERS", "anthropic, Ollama, anthropic")
+        assert web_providers() == ["ollama", "anthropic"]
+
+    def test_unknown_name_is_an_error(self, monkeypatch):
+        monkeypatch.setenv("CDD_WEB_PROVIDERS", "ollama,openai")
+        with pytest.raises(ValueError, match="openai"):
+            web_providers()
 
 
 def test_describe_error():

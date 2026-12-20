@@ -84,7 +84,7 @@ A Streamlit app with five tabs:
 4. **Fix Suggestions:** pick a cycle and a strategy. The LLM rewrites the importing files to use a lazy import or a `TYPE_CHECKING` guard and shows a unified diff. Files over 5,000 characters are skipped, with a note saying so. "Apply Fix" writes a fix to disk only if the LLM's output parses as Python; otherwise the file is left unchanged and the error is shown.
 5. **AI Assistant:** chat about the analyzed project. Answers show which code chunks and patterns were retrieved, with GitHub links. A checkbox (off by default) also loads a sample of the Django corpus.
 
-The sidebar sets the LLM provider (default `LLM_PROVIDER`, else Ollama), the model (default `OLLAMA_MODEL` or `ANTHROPIC_MODEL`), and whether test files are included (off by default). Fix Suggestions and the AI Assistant use the provider and model chosen there.
+The sidebar shows the LLM provider and model, and sets whether test files are included (off by default). Fix Suggestions and the AI Assistant use that provider and model. Which providers a visitor may pick is up to the server: only `LLM_PROVIDER` by default, or the providers listed in `CDD_WEB_PROVIDERS` (for example `ollama,anthropic`). The Ollama model can be edited in the sidebar; the Anthropic model is fixed to the server's `ANTHROPIC_MODEL`, so a visitor can't choose a pricier one.
 
 ### API (`src/web/app.py`)
 
@@ -134,6 +134,7 @@ Settings (environment variables):
 | `ANTHROPIC_MODEL` | `claude-opus-5-5` | Anthropic |
 | `ANTHROPIC_TIMEOUT` | `120` | Anthropic: seconds to wait for one response |
 | `ANTHROPIC_EFFORT` | `medium` | Anthropic: `low`, `medium`, `high`, `xhigh` or `max`. Set it to an empty string for a model that doesn't accept `effort`. |
+| `CDD_WEB_PROVIDERS` | the value of `LLM_PROVIDER` | Streamlit app: comma-separated providers the sidebar offers |
 | `ENVIRONMENT` | `local` | validated (`local`, `dev`, `gcp`, `production`), but doesn't change the provider |
 
 **Retries.** Ollama requests are retried on connection errors, HTTP 429 and 5xx. A read timeout is *not* retried, so a slow model still fails once after `OLLAMA_TIMEOUT`, as before. Anthropic requests use the SDK's own retries: 408, 409, 429, 5xx, connection errors and timeouts, honouring `retry-after`.
@@ -199,7 +200,7 @@ export ANTHROPIC_MODEL=claude-opus-5-5   # the default; any model your account c
 cdd explain test_circular_project --cycle-id 1
 ```
 
-For the Streamlit app, set the key (or sign in) in the shell that runs `streamlit`, then pick **Anthropic (Claude)** in the sidebar. Without credentials the call fails with `Anthropic TypeError: "Could not resolve authentication method. …"`. [docs/provider-comparison.md](docs/provider-comparison.md) has one measured `cdd explain` run per provider.
+For the Streamlit app, set the key (or sign in) in the shell that runs `streamlit`, with `LLM_PROVIDER=anthropic`, or with `CDD_WEB_PROVIDERS=ollama,anthropic` to choose in the sidebar. Without credentials the call fails with `Anthropic TypeError: "Could not resolve authentication method. …"`. [docs/provider-comparison.md](docs/provider-comparison.md) has one measured `cdd explain` run per provider.
 
 ### Web UI
 
@@ -311,7 +312,7 @@ This repository is a fork of [ritikmahy5/Code-Circular-Dependency-Detection](htt
 - The auto-fixer replaces whole files with the LLM's output, so it only handles files up to 5,000 characters. A reply that isn't valid Python is refused, but a valid one is written as-is: review the diff first. The "Extract Interface" and "Merge Modules" strategies produce no fixes.
 
 **Web UI and API**
-- Neither the Streamlit app nor the API has authentication or rate limiting. A public deployment lets anyone run analyses, clone from the allowed hosts and use the configured LLM, which with Anthropic means spending from the deployment's API account.
+- Neither the Streamlit app nor the API has authentication or rate limiting. A public deployment lets anyone run analyses, clone from the allowed hosts and use the LLM providers the server allows, which with Anthropic means spending from the deployment's API account. `CDD_WEB_PROVIDERS` and the fixed Anthropic model limit what a visitor can choose, not how often they can call it.
 - The graph page loads vis-network from unpkg, so it needs an internet connection.
 
 **Project hygiene**

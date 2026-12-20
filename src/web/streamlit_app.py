@@ -28,7 +28,7 @@ try:
     from src.scoring.severity import SeverityScorer
     from src.visualization.graph_viz import DependencyVisualizer
     from src.explainer.generator import CycleExplainer
-    from src.llm.factory import get_llm, default_model, resolve_provider, PROVIDERS as LLM_PROVIDERS
+    from src.llm.factory import get_llm, default_model, web_providers
     from src.llm.base import describe_error
     from src.knowledge.loader import PatternLoader
     from src.rag.dual_kb import DualKnowledgeRAG, RAGContext, create_rag_with_persistent_db
@@ -140,31 +140,40 @@ with st.sidebar:
     
     # LLM Settings
     st.subheader("🤖 LLM Settings")
+    # The operator decides which providers visitors may use (CDD_WEB_PROVIDERS,
+    # default: only LLM_PROVIDER), so a deployed app can't be switched to a
+    # provider that spends the server's API account.
     try:
-        _default_provider = resolve_provider()
+        _providers = web_providers()
     except ValueError as e:
         st.warning(f"{e}. Using ollama.")
-        _default_provider = "ollama"
+        _providers = ["ollama"]
     st.session_state.llm_provider = st.selectbox(
         "Provider",
-        LLM_PROVIDERS,
-        index=LLM_PROVIDERS.index(_default_provider),
+        _providers,
         format_func=lambda p: {"ollama": "Ollama (local)", "anthropic": "Anthropic (Claude)"}[p],
-        help="Default from LLM_PROVIDER. Anthropic needs ANTHROPIC_API_KEY set "
-             "in the environment that started Streamlit.",
+        disabled=len(_providers) == 1,
+        help="Set by the server: LLM_PROVIDER, and CDD_WEB_PROVIDERS to offer more than one.",
     )
-    # Each provider keeps its own model name. Kept outside widget state, which
-    # Streamlit drops for a widget that isn't drawn on a rerun.
-    _models = st.session_state.setdefault('llm_models', {})
     _provider = st.session_state.llm_provider
-    st.session_state.llm_model = st.text_input(
-        "Model",
-        value=_models.get(_provider, default_model(_provider)),
-        key=f"llm_model_{_provider}",
-        help="Default from OLLAMA_MODEL or ANTHROPIC_MODEL. Used by Fix Suggestions "
-             "and the AI Assistant. Re-initialize the AI Assistant after changing it."
-    )
-    _models[_provider] = st.session_state.llm_model
+    if _provider == "anthropic":
+        # Fixed to the operator's ANTHROPIC_MODEL: a visitor can't pick a pricier model.
+        st.session_state.llm_model = default_model(_provider)
+        st.text_input("Model", value=st.session_state.llm_model, disabled=True,
+                      key="llm_model_anthropic_fixed",
+                      help="Set by ANTHROPIC_MODEL on the server.")
+    else:
+        # The Ollama model is editable. It's kept outside widget state, which
+        # Streamlit drops for a widget that isn't drawn on a rerun.
+        _models = st.session_state.setdefault('llm_models', {})
+        st.session_state.llm_model = st.text_input(
+            "Model",
+            value=_models.get(_provider, default_model(_provider)),
+            key=f"llm_model_{_provider}",
+            help="Default from OLLAMA_MODEL. Used by Fix Suggestions and the "
+                 "AI Assistant. Re-initialize the AI Assistant after changing it."
+        )
+        _models[_provider] = st.session_state.llm_model
     
     st.divider()
     
