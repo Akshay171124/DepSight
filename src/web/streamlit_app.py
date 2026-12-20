@@ -167,7 +167,7 @@ with st.sidebar:
 # Sample repositories for quick testing
 SAMPLE_REPOS = {
     "Django (Complex)": "https://github.com/django/django",
-    "FastAPI (Medium)": "https://github.com/tiangolo/fastapi",
+    "FastAPI (Medium)": "https://github.com/fastapi/fastapi",
     "Flask (Simple)": "https://github.com/pallets/flask",
     "Requests (Clean)": "https://github.com/psf/requests",
 }
@@ -303,10 +303,14 @@ def analyze_directory(project_path: Path, progress_bar=None):
 def analyze_github_repo(repo_url: str, branch: str = "main", depth: int = 1):
     """Clone and analyze a GitHub repository"""
     repo_url = repo_url.strip()
-    # https only: refuses option-like input (--upload-pack=...), local paths,
-    # file:// and other transports that would read the server's own disk
-    if urlparse(repo_url).scheme != "https" or not urlparse(repo_url).netloc:
-        st.error("Enter an https:// repository URL, e.g. https://github.com/user/repo")
+    # https to known hosts only: refuses option-like input (--upload-pack=...),
+    # local paths and file:// (the server's own disk), and internal hosts (SSRF)
+    parsed = urlparse(repo_url)
+    allowed_hosts = {h.strip().lower() for h in
+                     os.getenv("CDD_GIT_HOSTS", "github.com,gitlab.com,bitbucket.org").split(",") if h.strip()}
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in allowed_hosts or parsed.port:
+        st.error(f"Enter an https:// URL on {', '.join(sorted(allowed_hosts))}, "
+                 "e.g. https://github.com/user/repo")
         return
     if branch.startswith("-"):
         st.error(f"Invalid branch name: {branch}")
@@ -344,14 +348,19 @@ def analyze_github_repo(repo_url: str, branch: str = "main", depth: int = 1):
         progress.progress(20, text=f"Cloning repository from {repo_url}...")
         
         result = subprocess.run(
-            ["git", "clone", "--depth", str(depth), "--branch", branch, "--", repo_url, str(repo_path)],
+            ["git",
+             "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+             "-c", "http.followRedirects=false",
+             "clone", "--depth", str(depth), "--branch", branch, "--", repo_url, str(repo_path)],
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},  # never wait for credentials
             capture_output=True,
             text=True,
             timeout=60
         )
         
         if result.returncode != 0:
-            st.error(f"Git clone failed: {result.stderr}")
+            last_line = (result.stderr.strip().splitlines() or ["unknown error"])[-1]
+            st.error(f"Git clone failed: {last_line[:300]}")
             return
         
         progress.progress(40, text="Repository cloned, starting analysis...")
