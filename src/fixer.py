@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Optional
 
 from .graph.analyzer import CycleInfo
+from .llm.base import describe_error
 from .llm.factory import get_llm
 
 
@@ -62,8 +63,8 @@ class AutoFixer:
     # longer file is skipped rather than truncated (truncating would delete code).
     MAX_FILE_CHARS = 5000
 
-    def __init__(self, model: Optional[str] = None):
-        self.llm = get_llm(model=model)
+    def __init__(self, model: Optional[str] = None, provider: Optional[str] = None):
+        self.llm = get_llm(model=model, provider=provider)
         self.skipped: list[str] = []  # reasons for files skipped by the last generate_fix call
     
     def _resolve_file_path(self, edge_from: str, project_path: Path) -> Optional[Path]:
@@ -193,8 +194,9 @@ class AutoFixer:
                     line_end=line_num
                 ))
             except Exception as e:
-                # LLM call failed, skip this fix
-                print(f"LLM error generating fix: {type(e).__name__}: {e}")
+                # LLM call failed: skip this fix, and say why in the UI
+                self.skipped.append(f"{file_path.name}: LLM error: {describe_error(e)}")
+                print(f"LLM error generating fix: {describe_error(e)}")
                 continue
         
         return fixes

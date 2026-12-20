@@ -6,7 +6,9 @@ from src.llm.factory import get_llm
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    for var in ("ENVIRONMENT", "OLLAMA_HOST", "OLLAMA_MODEL", "OLLAMA_TIMEOUT"):
+    for var in ("ENVIRONMENT", "OLLAMA_HOST", "OLLAMA_MODEL", "OLLAMA_TIMEOUT",
+                "LLM_PROVIDER", "LLM_MAX_RETRIES", "ANTHROPIC_MODEL",
+                "ANTHROPIC_TIMEOUT", "ANTHROPIC_EFFORT"):
         monkeypatch.delenv(var, raising=False)
 
 

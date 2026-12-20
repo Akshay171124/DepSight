@@ -4,7 +4,7 @@ from typing import Optional
 
 from ..graph.analyzer import CycleInfo
 from ..rag.dual_kb import DualKnowledgeRAG, RAGContext
-from ..llm.base import BaseLLM
+from ..llm.base import BaseLLM, LLMResponse
 
 
 SYSTEM_PROMPT = """You are an expert software architect specializing in Python dependency management and refactoring. Your task is to analyze circular dependencies and provide actionable refactoring recommendations.
@@ -58,6 +58,7 @@ class CycleExplainer:
     def __init__(self, rag: DualKnowledgeRAG, llm: BaseLLM):
         self.rag = rag
         self.llm = llm
+        self.last_response: Optional[LLMResponse] = None  # provider, tokens and latency of the last call
     
     async def explain_cycle(self, cycle: CycleInfo) -> str:
         """Generate explanation for a single cycle."""
@@ -89,7 +90,8 @@ class CycleExplainer:
         
         # Generate explanation
         response = await self.llm.generate(prompt, system=SYSTEM_PROMPT)
-        
+        self.last_response = response
+
         return response.content
     
     def explain_cycle_sync(self, cycle: CycleInfo) -> str:
