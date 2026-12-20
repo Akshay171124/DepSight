@@ -21,6 +21,7 @@ rich>=13.0.0
 # Web Dashboard (optional)
 fastapi>=0.100.0
 uvicorn>=0.22.0
+python-multipart>=0.0.9  # file uploads in FastAPI (POST /analyze)
 jinja2>=3.1.0
 
 # Streamlit Web App
