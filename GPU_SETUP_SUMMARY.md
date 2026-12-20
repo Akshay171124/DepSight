@@ -1,5 +1,7 @@
 # GPU Optimization Summary
 
+> **Status (December 2026):** this document predates the current [README](README.md) and is kept for reference. Where the two disagree, the README is correct. Corrected here: FAISS is not used, batch sizes match the code, and the unmeasured speed-up figures were removed.
+
 ## ✅ All GPU Optimizations Complete!
 
 The entire project has been optimized for GPU acceleration. Here's what was updated:
@@ -17,13 +19,12 @@ The entire project has been optimized for GPU acceleration. Here's what was upda
    - ✅ Added NVIDIA environment variables
 
 3. **requirements.txt**
-   - ✅ Replaced `faiss-cpu` with `faiss-gpu`
-   - ✅ Added PyTorch with CUDA support
-   - ✅ Added torchvision and torchaudio
+   - torch and FAISS lines are commented out; the Dockerfile installs PyTorch
+     from the CUDA 12.1 wheel index. FAISS is not used.
 
 4. **src/rag/embeddings.py**
    - ✅ Optimized to load directly on GPU
-   - ✅ Auto-optimized batch sizes (128 for GPU, 32 for CPU)
+   - ✅ Auto-optimized batch sizes (256 CUDA, 64 MPS, 32 CPU)
    - ✅ Improved GPU detection logic
 
 5. **src/rag/dual_kb.py**
@@ -31,22 +32,17 @@ The entire project has been optimized for GPU acceleration. Here's what was upda
    - ✅ Now automatically uses GPU when available
 
 6. **src/database/precompute_embeddings.py**
-   - ✅ GPU-optimized batch sizes (1000 for GPU, 500 for CPU)
+   - ✅ GPU-optimized batch sizes (2000 for GPU, 500 for CPU)
    - ✅ Auto-detects GPU for pre-computation
 
 ### Performance Improvements
 
-| Component | CPU Time | GPU Time | Speedup |
-|-----------|----------|----------|---------|
-| Embeddings (1000 chunks) | ~60s | ~6s | **10x** |
-| FAISS Search (42k vectors) | ~200ms | ~5ms | **40x** |
-| LLM Inference | ~5s | ~1s | **5x** |
-| Full RAG Query | ~8s | ~1.5s | **5x** |
+No benchmark in this repository compares CPU and GPU timings, so no speed-up figures are given here.
 
 ### GPU Components
 
 ✅ **Embeddings** - sentence-transformers with CUDA  
-✅ **Vector Search** - FAISS-GPU  
+**Vector Search** - NumPy cosine similarity (CPU)  
 ✅ **LLM** - Ollama with GPU passthrough  
 ✅ **PyTorch** - CUDA 12.1 enabled  
 

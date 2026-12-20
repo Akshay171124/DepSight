@@ -1,5 +1,7 @@
 # GCP Deployment Guide - Using GCP Console
 
+> **Status (December 2026):** this document predates the current [README](README.md) and is kept for reference. Where the two disagree, the README is correct. `./deploy.sh` option 2 now creates the Ubuntu 22.04 + T4 VM described below, and `deploy/gcp-startup.sh` clones the repository to `/opt/cdd` and starts the containers once the NVIDIA runtime is installed (Step 3).
+
 This guide walks you through deploying the Circular Dependency Detective application using the GCP web console.
 
 **🚀 GPU-Optimized:** This project is fully GPU-accelerated for maximum performance. See `GPU_OPTIMIZATION.md` for details.
@@ -89,7 +91,7 @@ This guide walks you through deploying the Circular Dependency Detective applica
      - Click **"ADD GPU"** (for GPU acceleration)
      - **GPU type:** `NVIDIA T4` (recommended) or `NVIDIA V100`
      - **Number of GPUs:** `1`
-     - **Note:** GPU instances cost more but provide 5-10x performance boost
+     - **Note:** GPU instances cost more; `docker-compose.yml` reserves an NVIDIA GPU, so the VM needs one
    - **Boot disk:** 
      - Click **"CHANGE"**
      - **OS:** `Ubuntu 22.04 LTS` (required for GPU drivers)
@@ -165,8 +167,8 @@ This guide walks you through deploying the Circular Dependency Detective applica
 
 4. **Clone Your Repository:**
    ```bash
-   git clone YOUR_REPO_URL
-   cd Code-Circular-Dependency-Detection
+   git clone https://github.com/Akshay171124/DepSight.git
+   cd DepSight
    ```
 
 5. **Start Services:**
