@@ -19,11 +19,10 @@ def analyze(
     project_path: Path = typer.Argument(..., help="Path to Python project"),
     output: Optional[Path] = typer.Option(None, "-o", "--output", help="Output JSON file"),
     verbose: bool = typer.Option(False, "-v", "--verbose", help="Verbose output"),
+    exclude_tests: bool = typer.Option(False, "--exclude-tests", help="Skip tests/, test_*.py, *_test.py and conftest.py"),
 ):
     """Analyze a Python project for circular dependencies."""
-    from .graph.builder import DependencyGraphBuilder
-    from .graph.analyzer import CycleAnalyzer
-    from .scoring.severity import SeverityScorer
+    from .report import analyze_project, build_report
     
     if not project_path.exists():
         console.print(f"[red]Error: Path does not exist: {project_path}[/red]")
@@ -34,28 +33,16 @@ def analyze(
         TextColumn("[progress.description]{task.description}"),
         console=console,
     ) as progress:
-        # Build graph
-        task = progress.add_task("Building dependency graph...", total=None)
-        builder = DependencyGraphBuilder(project_path)
-        graph = builder.build()
+        task = progress.add_task("Building graph and detecting cycles...", total=None)
+        result = analyze_project(project_path, exclude_tests=exclude_tests)
         progress.update(task, completed=True)
-        
-        console.print(f"[green]✓[/green] Found {graph.number_of_nodes()} files, {graph.number_of_edges()} imports")
-        
-        # Find cycles
-        task = progress.add_task("Detecting cycles...", total=None)
-        analyzer = CycleAnalyzer(graph)
-        cycles = analyzer.find_all_cycles()
-        progress.update(task, completed=True)
-    
+
+    graph, cycles, scores = result.graph, result.cycles, result.scores  # cycles: level, then score
+    console.print(f"[green]✓[/green] Found {graph.number_of_nodes()} files, {graph.number_of_edges()} imports")
+
     if not cycles:
         console.print("[green]✓ No circular dependencies detected![/green]")
         return
-    
-    # Score cycles
-    scorer = SeverityScorer(graph)
-    scores = scorer.score_all_cycles(cycles)
-    cycles = sorted(cycles, key=lambda c: scores[c.cycle_id].priority_rank)  # level, then score
     
     # Display results
     console.print(f"\n[red]⚠ Found {len(cycles)} circular dependency cycle(s)[/red]\n")
@@ -106,16 +93,7 @@ def analyze(
     # Save output
     if output:
         import json
-        result = {
-            "project": str(project_path),
-            "total_files": graph.number_of_nodes(),
-            "total_imports": graph.number_of_edges(),
-            "cycles": [
-                {**cycle.to_dict(), "score": scores[cycle.cycle_id].to_dict()}
-                for cycle in cycles
-            ],
-        }
-        output.write_text(json.dumps(result, indent=2))
+        output.write_text(json.dumps(build_report(result, str(project_path)), indent=2))
         console.print(f"\n[green]Results saved to {output}[/green]")
 
 
