@@ -79,15 +79,10 @@ class SeverityScorer:
             self.WEIGHTS["import_type"] * import_type_score
         )
         
-        # Determine overall severity
-        if numeric_score >= 75:
-            overall = SeverityLevel.CRITICAL
-        elif numeric_score >= 50:
-            overall = SeverityLevel.HIGH
-        elif numeric_score >= 25:
-            overall = SeverityLevel.MEDIUM
-        else:
-            overall = SeverityLevel.LOW
+        # The severity level is the analyzer's (CycleAnalyzer._compute_severity),
+        # so every part of the app reports the same level for a cycle. The
+        # numeric score ranks cycles within a level.
+        overall = cycle.severity
         
         # Estimate effort
         if cycle.length <= 2 and (cycle.has_type_checking_only or cycle.has_local_imports):
@@ -116,8 +111,9 @@ class SeverityScorer:
             score = self.score_cycle(cycle)
             scored.append((cycle.cycle_id, score))
         
-        # Sort by numeric score descending
-        scored.sort(key=lambda x: -x[1].numeric_score)
+        # Rank by severity level (most severe first), then numeric score
+        levels = list(SeverityLevel)
+        scored.sort(key=lambda x: (-levels.index(x[1].overall), -x[1].numeric_score))
         
         # Assign ranks
         result = {}

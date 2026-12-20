@@ -36,6 +36,10 @@ except ImportError as e:
     st.info("Make sure you're running from the project root: `streamlit run src/web/app.py`")
     st.stop()
 
+# DepSight's own source, for links to the detector, scorer and patterns.
+# (st.session_state.github_url is the *analyzed* repo, used only for its files.)
+DEPSIGHT_REPO_URL = "https://github.com/Akshay171124/DepSight"
+
 # Page config
 st.set_page_config(
     page_title="Circular Dependency Detective",
@@ -227,7 +231,7 @@ def analyze_directory(project_path: Path, progress_bar=None):
             })
         
         # Sort by severity
-        scored_cycles.sort(key=lambda x: -x['severity'])
+        scored_cycles.sort(key=lambda x: x['priority_rank'])  # level, then score
         
         # Step 4: Generate explanations (if enabled and modules exist)
         # Comment out for now since we don't have these modules yet
@@ -245,7 +249,7 @@ def analyze_directory(project_path: Path, progress_bar=None):
         # Step 5: Store results
         progress_bar.progress(100, text="Analysis complete!")
         
-        critical_count = sum(1 for c in scored_cycles if c['severity'] >= 75)
+        critical_count = sum(1 for c in scored_cycles if c['severity_level'] == 'critical')
         affected_modules = set()
         for cycle in scored_cycles:
             affected_modules.update(cycle['modules'])
@@ -708,7 +712,7 @@ def analyze_directory(project_path: Path, progress_bar=None):
             })
         
         # Sort by severity
-        scored_cycles.sort(key=lambda x: -x['severity'])
+        scored_cycles.sort(key=lambda x: x['priority_rank'])  # level, then score
         
         # Step 4: Generate explanations (if enabled and modules exist)
         # Comment out for now since we don't have these modules yet
@@ -726,7 +730,7 @@ def analyze_directory(project_path: Path, progress_bar=None):
         # Step 5: Store results
         progress_bar.progress(100, text="Analysis complete!")
         
-        critical_count = sum(1 for c in scored_cycles if c['severity'] >= 75)
+        critical_count = sum(1 for c in scored_cycles if c['severity_level'] == 'critical')
         affected_modules = set()
         for cycle in scored_cycles:
             affected_modules.update(cycle['modules'])
@@ -809,7 +813,7 @@ with tab2:
             
             # Sort cycles
             if sort_by == "Severity":
-                filtered_cycles.sort(key=lambda x: x['severity'], reverse=True)
+                filtered_cycles.sort(key=lambda x: x['priority_rank'])  # level, then score
             elif sort_by == "Size":
                 filtered_cycles.sort(key=lambda x: x['size'], reverse=True)
             
@@ -818,40 +822,25 @@ with tab2:
             # Add methodology explanation with citations
             with st.expander("ℹ️ How are circular dependencies detected and scored?"):
                 st.markdown("### Detection Methodology")
-                if st.session_state.github_url:
-                    st.markdown(f"""
-                    **Algorithm:** [Tarjan's Strongly Connected Components (SCC)]({st.session_state.github_url}/blob/main/src/graph/analyzer.py)
-                    - Guarantees 100% cycle detection
-                    - Finds all circular dependencies in O(V+E) time
-                    - Implementation: `src/graph/analyzer.py`
-                    
-                    **Severity Scoring:** [Multi-factor Severity Calculator]({st.session_state.github_url}/blob/main/src/scoring/severity.py)
-                    - Cycle length (how many files involved)
-                    - Coupling density (how tightly connected)
-                    - Node importance (centrality metrics)
-                    - Implementation: `src/scoring/severity.py`
-                    
-                    **Pattern Matching:** [Refactoring Patterns]({st.session_state.github_url}/tree/main/knowledge_base/patterns)
-                    - 4 documented refactoring patterns
-                    - YAML-based pattern definitions
-                    - Location: `knowledge_base/patterns/`
-                    """)
-                else:
-                    st.markdown("""
-                    **Algorithm:** Tarjan's Strongly Connected Components (SCC)
-                    - Implementation: `src/graph/analyzer.py`
-                    
-                    **Severity Scoring:** Multi-factor Severity Calculator
-                    - Implementation: `src/scoring/severity.py`
-                    
-                    **Pattern Matching:** Refactoring Patterns
-                    - Location: `knowledge_base/patterns/`
-                    """)
-            
+                st.markdown(f"""
+                **Detection:** [Strongly connected components]({DEPSIGHT_REPO_URL}/blob/main/src/graph/analyzer.py) of the import graph (NetworkX)
+                - Each group of files that import each other is reported as one cycle, with one example import chain
+                - Only imports that resolve to files inside the project are graphed
+                - Implementation: `src/graph/analyzer.py`
+
+                **Severity:** [Level plus score]({DEPSIGHT_REPO_URL}/blob/main/src/scoring/severity.py)
+                - Level (Low/Medium/High/Critical) comes from cycle size, `TYPE_CHECKING`-only imports and mean betweenness centrality
+                - The 0-100 score (size, coupling density, centrality, import type) orders cycles within a level
+                - Implementation: `src/graph/analyzer.py`, `src/scoring/severity.py`
+
+                **Refactoring patterns:** [{len(list((Path(__file__).parent.parent.parent / "knowledge_base" / "patterns").glob("*.yaml")))} YAML patterns]({DEPSIGHT_REPO_URL}/tree/main/knowledge_base/patterns), retrieved by embedding similarity for explanations
+                - Location: `knowledge_base/patterns/`
+                """)
+
             # Display cycles
             for i, cycle in enumerate(filtered_cycles, 1):
                 severity = cycle['severity']  # 0-100 score from SeverityScorer
-                level = cycle['severity_level']  # scorer's level for that score
+                level = cycle['severity_level']  # analyzer's level (shared by CLI and UI)
                 
                 # Determine severity class
                 severity_class, emoji = {
@@ -874,14 +863,10 @@ with tab2:
                         problem_type = f"**Indirect Circular Dependency** (Chain of {cycle['size']} modules)"
                     
                     # Add citation to methodology
-                    if st.session_state.github_url:
-                        algo_url = f"{st.session_state.github_url}/blob/main/src/graph/analyzer.py"
-                        severity_url = f"{st.session_state.github_url}/blob/main/src/scoring/severity.py"
-                        st.markdown(f"{problem_type}")
-                        st.markdown(f"📚 Detected using [Tarjan's SCC Algorithm]({algo_url}) | Scored by [Severity Calculator]({severity_url})")
-                    else:
-                        st.markdown(f"{problem_type}")
-                        st.markdown(f"📚 Detection: `src/graph/analyzer.py` | Scoring: `src/scoring/severity.py`")
+                    algo_url = f"{DEPSIGHT_REPO_URL}/blob/main/src/graph/analyzer.py"
+                    severity_url = f"{DEPSIGHT_REPO_URL}/blob/main/src/scoring/severity.py"
+                    st.markdown(f"{problem_type}")
+                    st.markdown(f"📚 Detected by [cycle analysis]({algo_url}) | Scored by [severity scorer]({severity_url})")
                     
                     # Cycle path
                     st.markdown("**📦 Module Path:**")
@@ -1006,11 +991,8 @@ with tab2:
                             suggestion_lower = suggestion.lower()
                             for pattern_name, pattern_file in pattern_files.items():
                                 if pattern_name in suggestion_lower:
-                                    if st.session_state.github_url:
-                                        pattern_url = f"{st.session_state.github_url}/blob/main/knowledge_base/patterns/{pattern_file}"
-                                        st.markdown(f"   📚 [View {pattern_name.title()} Pattern]({pattern_url})")
-                                    else:
-                                        st.markdown(f"   📚 Pattern source: `knowledge_base/patterns/{pattern_file}`")
+                                    pattern_url = f"{DEPSIGHT_REPO_URL}/blob/main/knowledge_base/patterns/{pattern_file}"
+                                    st.markdown(f"   📚 [View {pattern_name.title()} Pattern]({pattern_url})")
                                     break
                     
                     # Show code context button
@@ -1650,7 +1632,7 @@ with tab5:
                 if 'cycles' in st.session_state.analysis_results:
                     st.markdown("**Top Cycles:**")
                     for i, cycle in enumerate(st.session_state.analysis_results['cycles'][:3], 1):
-                        severity_emoji = "🔴" if cycle['severity'] > 75 else "🟠" if cycle['severity'] > 50 else "🟡"
+                        severity_emoji = {"critical": "🔴", "high": "🟠", "medium": "🟡"}.get(cycle['severity_level'], "🟢")
                         st.text(f"{severity_emoji} Cycle {i}: {cycle['size']} modules")
             
             # Suggested topics

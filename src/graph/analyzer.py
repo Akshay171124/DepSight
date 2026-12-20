@@ -7,10 +7,11 @@ from enum import Enum
 
 class SeverityLevel(Enum):
     """Severity levels for cycles."""
-    LOW = "low"           # 2-file cycle
-    MEDIUM = "medium"     # 3-4 file cycle
-    HIGH = "high"         # 5+ file cycle
-    CRITICAL = "critical" # Core modules affected
+    # Assigned by CycleAnalyzer._compute_severity:
+    LOW = "low"           # 2-file cycle, or only TYPE_CHECKING imports
+    MEDIUM = "medium"     # 3-file cycle
+    HIGH = "high"         # 4-file cycle
+    CRITICAL = "critical" # 5+ files, or mean betweenness centrality > 0.3
 
 
 @dataclass

@@ -55,6 +55,7 @@ def analyze(
     # Score cycles
     scorer = SeverityScorer(graph)
     scores = scorer.score_all_cycles(cycles)
+    cycles = sorted(cycles, key=lambda c: scores[c.cycle_id].priority_rank)  # level, then score
     
     # Display results
     console.print(f"\n[red]⚠ Found {len(cycles)} circular dependency cycle(s)[/red]\n")
