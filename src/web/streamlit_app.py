@@ -1,11 +1,13 @@
 import streamlit as st
 import streamlit.components.v1 as components
+import base64
 import tempfile
 import shutil
 import os
 import sys
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse
 import zipfile
 import json
 import traceback
@@ -39,6 +41,19 @@ except ImportError as e:
 # DepSight's own source, for links to the detector, scorer and patterns.
 # (st.session_state.github_url is the *analyzed* repo, used only for its files.)
 DEPSIGHT_REPO_URL = "https://github.com/Akshay171124/DepSight"
+
+def show_html_isolated(html: str, height: int) -> None:
+    """Embed generated HTML from a data: URL.
+
+    A data: iframe gets an opaque origin, so content built from the analyzed
+    repository (file names) cannot script the Streamlit page.
+    """
+    src = "data:text/html;base64," + base64.b64encode(html.encode("utf-8")).decode("ascii")
+    if hasattr(st, "iframe"):  # Streamlit 1.5x+; components.html is deprecated
+        st.iframe(src, height=height)
+    else:
+        components.iframe(src, height=height, scrolling=False)
+
 
 # Page config
 st.set_page_config(
@@ -287,6 +302,15 @@ def analyze_directory(project_path: Path, progress_bar=None):
 
 def analyze_github_repo(repo_url: str, branch: str = "main", depth: int = 1):
     """Clone and analyze a GitHub repository"""
+    repo_url = repo_url.strip()
+    # https only: refuses option-like input (--upload-pack=...), local paths,
+    # file:// and other transports that would read the server's own disk
+    if urlparse(repo_url).scheme != "https" or not urlparse(repo_url).netloc:
+        st.error("Enter an https:// repository URL, e.g. https://github.com/user/repo")
+        return
+    if branch.startswith("-"):
+        st.error(f"Invalid branch name: {branch}")
+        return
     progress = st.progress(0, text="Initializing...")
     
     try:
@@ -320,7 +344,7 @@ def analyze_github_repo(repo_url: str, branch: str = "main", depth: int = 1):
         progress.progress(20, text=f"Cloning repository from {repo_url}...")
         
         result = subprocess.run(
-            ["git", "clone", "--depth", str(depth), "--branch", branch, repo_url, str(repo_path)],
+            ["git", "clone", "--depth", str(depth), "--branch", branch, "--", repo_url, str(repo_path)],
             capture_output=True,
             text=True,
             timeout=60
@@ -399,50 +423,6 @@ def analyze_uploaded_file(uploaded_file):
         st.error(f"Error processing upload: {str(e)}")
     finally:
         progress.empty()
-
-# Define helper function before it's used
-def process_chat_message(user_input: str):
-    """Process a chat message and update the conversation."""
-    
-    # Add user message to history
-    st.session_state.chat_history.append({
-        'role': 'user',
-        'content': user_input
-    })
-    
-    # Get response from chat system
-    with st.spinner("Thinking..."):
-        try:
-            # Get response from CodebaseChat
-            response = st.session_state.chat_instance.ask_sync(user_input)
-            
-            # Add assistant message to history
-            assistant_message = {
-                'role': 'assistant',
-                'content': response
-            }
-            
-            # Check if response contains code blocks
-            if "```python" in response:
-                # Extract code blocks
-                import re
-                code_blocks = re.findall(r'```python\n(.*?)\n```', response, re.DOTALL)
-                if code_blocks:
-                    assistant_message['code'] = code_blocks[0]
-            
-            st.session_state.chat_history.append(assistant_message)
-            st.rerun()
-            
-        except Exception as e:
-            st.error(f"Error getting response: {type(e).__name__}: {e}")
-            st.info("Make sure Ollama is running: `ollama serve`")
-            
-            # Add error message to chat
-            st.session_state.chat_history.append({
-                'role': 'assistant',
-                'content': f"I encountered an error: {type(e).__name__}: {e}. Please make sure Ollama is running with `ollama serve` command."
-            })
-            st.rerun()
 
 # Main content tabs
 tab1, tab2, tab3, tab4, tab5 = st.tabs([
@@ -484,7 +464,7 @@ with tab1:
             
             # Store GitHub URL for clickable citations
             if repo_url:
-                st.session_state.github_url = repo_url.rstrip('.git')
+                st.session_state.github_url = repo_url.strip().removesuffix('.git')
         
         with col2:
             st.markdown("### Options")
@@ -509,16 +489,23 @@ with tab1:
                 analyze_uploaded_file(uploaded_file)
     
     elif input_method == "Local Directory":
+        # On a shared server, set CDD_LOCAL_ROOT so visitors can't browse the whole disk
+        local_root = os.getenv("CDD_LOCAL_ROOT")
+        if local_root:
+            st.caption(f"Directories under `{local_root}` only.")
         local_path = st.text_input(
             "Enter local directory path:",
             placeholder="/path/to/your/python/project"
         )
         
         if st.button("📂 Analyze Directory", type="primary", disabled=not local_path):
-            if os.path.exists(local_path):
-                analyze_directory(Path(local_path))
+            path = Path(local_path).expanduser().resolve()
+            if local_root and not path.is_relative_to(Path(local_root).resolve()):
+                st.error(f"Only directories under {local_root} can be analyzed on this server.")
+            elif path.is_dir():
+                analyze_directory(path)
             else:
-                st.error(f"Path does not exist: {local_path}")
+                st.error(f"Directory does not exist: {local_path}")
     
     else:  # Use Test Fixtures
         st.info("📁 Using test fixtures from `tests/fixtures/`")
@@ -533,238 +520,6 @@ with tab1:
                 analyze_directory(fixture_dir / selected_fixture)
         else:
             st.error("Test fixtures directory not found!")
-
-def analyze_github_repo(repo_url: str, branch: str = "main", depth: int = 1):
-    """Clone and analyze a GitHub repository"""
-    progress = st.progress(0, text="Initializing...")
-    
-    try:
-        # Use persistent session directory instead of TemporaryDirectory
-        session_id = st.session_state.get('session_id', id(st.session_state))
-        st.session_state.session_id = session_id
-        
-        # Create persistent directory for this session
-        persistent_dir = Path(tempfile.gettempdir()) / "cdd_sessions" / f"session_{session_id}"
-        persistent_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Use a unique directory name for each clone to avoid conflicts
-        import time
-        repo_name = f"repo_{int(time.time() * 1000)}"  # Use milliseconds for uniqueness
-        repo_path = persistent_dir / repo_name
-        
-        # Clean up old repo directories (keep only the most recent few)
-        repo_dirs = sorted(
-            [d for d in persistent_dir.iterdir() if d.is_dir() and d.name.startswith("repo")],
-            key=lambda x: x.stat().st_mtime,
-            reverse=True
-        )
-        # Keep only the 3 most recent, delete older ones
-        for old_repo in repo_dirs[3:]:
-            try:
-                shutil.rmtree(old_repo, ignore_errors=True)
-            except Exception:
-                pass  # Ignore cleanup errors
-        
-        # Clone repository
-        progress.progress(20, text=f"Cloning repository from {repo_url}...")
-        
-        result = subprocess.run(
-            ["git", "clone", "--depth", str(depth), "--branch", branch, repo_url, str(repo_path)],
-            capture_output=True,
-            text=True,
-            timeout=60
-        )
-        
-        if result.returncode != 0:
-            st.error(f"Git clone failed: {result.stderr}")
-            return
-        
-        progress.progress(40, text="Repository cloned, starting analysis...")
-        
-        # Analyze - this will store project_path in session state
-        st.session_state.current_project = repo_url.split('/')[-1]
-        analyze_directory(repo_path, progress_bar=progress)
-            
-    except subprocess.TimeoutExpired:
-        st.error("⏱️ Clone timeout. Try a smaller repository or increase timeout.")
-    except Exception as e:
-        st.error(f"Error: {str(e)}")
-    finally:
-        progress.empty()
-
-def analyze_uploaded_file(uploaded_file):
-    """Analyze uploaded file or archive"""
-    progress = st.progress(0, text="Processing upload...")
-    
-    try:
-        # Use persistent session directory instead of TemporaryDirectory
-        session_id = st.session_state.get('session_id', id(st.session_state))
-        st.session_state.session_id = session_id
-        
-        # Create persistent directory for this session
-        persistent_dir = Path(tempfile.gettempdir()) / "cdd_sessions" / f"session_{session_id}"
-        persistent_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Clean up old project directories in this session
-        for old_dir in persistent_dir.iterdir():
-            if old_dir.is_dir():
-                shutil.rmtree(old_dir, ignore_errors=True)
-        
-        tmppath = persistent_dir / "upload"
-        tmppath.mkdir(exist_ok=True)
-        
-        if uploaded_file.name.endswith('.zip'):
-            progress.progress(20, text="Extracting archive...")
-            
-            # Save and extract zip
-            zip_path = tmppath / uploaded_file.name
-            with open(zip_path, 'wb') as f:
-                f.write(uploaded_file.getbuffer())
-            
-            with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-                zip_ref.extractall(tmppath / "extracted")
-            
-            project_path = tmppath / "extracted"
-            
-            # Find Python files to determine root
-            py_files = list(project_path.rglob("*.py"))
-            if py_files:
-                # Find common root
-                common_parent = Path(os.path.commonpath([str(f.parent) for f in py_files]))
-                project_path = common_parent
-        else:
-            # Single Python file
-            progress.progress(20, text="Processing Python file...")
-            file_path = tmppath / uploaded_file.name
-            with open(file_path, 'wb') as f:
-                f.write(uploaded_file.getbuffer())
-            project_path = tmppath
-        
-        st.session_state.current_project = uploaded_file.name
-        progress.progress(40, text="Starting analysis...")
-        analyze_directory(project_path, progress_bar=progress)
-            
-    except Exception as e:
-        st.error(f"Error processing upload: {str(e)}")
-    finally:
-        progress.empty()
-
-def analyze_directory(project_path: Path, progress_bar=None):
-    """Main analysis function that calls your modules"""
-    
-    if not progress_bar:
-        progress_bar = st.progress(0)
-    
-    try:
-        # Step 1: Build dependency graph
-        progress_bar.progress(20, text="Building dependency graph...")
-        
-        builder = DependencyGraphBuilder(
-            project_path,
-            exclude_tests=not st.session_state.get('include_tests', False),
-        )
-        graph = builder.build()  # build() returns the graph directly
-        
-        if graph.number_of_nodes() == 0:
-            st.warning("No Python files found or could not build dependency graph!")
-            return
-        
-        # Step 2: Detect cycles
-        progress_bar.progress(40, text="Detecting circular dependencies...")
-        
-        analyzer = CycleAnalyzer(graph)
-        cycles = analyzer.find_all_cycles()  # Returns list of CycleInfo objects
-        
-        if not cycles:
-            st.success("✅ No circular dependencies found! Your code is clean.")
-            st.session_state.analysis_results = {
-                'total_cycles': 0,
-                'files_analyzed': graph.number_of_nodes(),
-                'cycles': [],
-                'graph': graph
-            }
-            return
-        
-        # Step 3: Score severity
-        progress_bar.progress(60, text="Calculating severity scores...")
-        
-        scorer = SeverityScorer(graph)
-        severity_scores = scorer.score_all_cycles(cycles)  # Returns dict[cycle_id, SeverityScore]
-        
-        # Combine cycle info with severity scores
-        scored_cycles = []
-        for cycle in cycles:
-            severity_score = severity_scores[cycle.cycle_id]
-            scored_cycles.append({
-                'cycle_id': cycle.cycle_id,
-                'modules': cycle.files,
-                'chain': cycle.chain,
-                'severity': severity_score.numeric_score,
-                'severity_level': severity_score.overall.value,
-                'size': cycle.length,
-                'has_type_checking_only': cycle.has_type_checking_only,
-                'has_local_imports': cycle.has_local_imports,
-                'coupling_density': cycle.coupling_density,
-                'centrality_score': cycle.centrality_score,
-                'priority_rank': severity_score.priority_rank,
-                'estimated_effort': severity_score.estimated_effort,
-                'edge_details': cycle.edge_details
-            })
-        
-        # Sort by severity
-        scored_cycles.sort(key=lambda x: x['priority_rank'])  # level, then score
-        
-        # Step 4: Generate explanations (if enabled and modules exist)
-        # Comment out for now since we don't have these modules yet
-        # if st.session_state.get('enable_llm', True):
-        #     progress_bar.progress(85, text="Generating LLM explanations...")
-        #     try:
-        #         generator = ExplanationGenerator(llm_config={})
-        #         for cycle_data in scored_cycles[:5]:
-        #             explanation = generator.generate(cycle=cycle_data['modules'])
-        #             cycle_data['explanation'] = explanation.get('explanation', '')
-        #             cycle_data['suggestions'] = explanation.get('suggestions', [])
-        #     except Exception as e:
-        #         st.warning(f"Could not generate LLM explanations: {e}")
-        
-        # Step 5: Store results
-        progress_bar.progress(100, text="Analysis complete!")
-        
-        critical_count = sum(1 for c in scored_cycles if c['severity_level'] == 'critical')
-        affected_modules = set()
-        for cycle in scored_cycles:
-            affected_modules.update(cycle['modules'])
-        
-        st.session_state.analysis_results = {
-            'total_cycles': len(cycles),
-            'files_analyzed': graph.number_of_nodes(),
-            'critical_issues': critical_count,
-            'modules_affected': len(affected_modules),
-            'cycles': scored_cycles,
-            'graph': graph,
-            'raw_cycles': cycles  # Store original CycleInfo objects
-        }
-        
-        st.session_state.graph_data = graph
-        
-        # Show summary
-        st.success(f"""
-        ✅ **Analysis Complete!**
-        - **Files analyzed:** {graph.number_of_nodes()}
-        - **Circular dependencies found:** {len(cycles)}
-        - **Critical issues:** {critical_count}
-        - **Affected modules:** {len(affected_modules)}
-        """)
-        
-        st.info("💡 Switch to the **Analysis** tab to see detailed results")
-        
-    except Exception as e:
-        st.error(f"Analysis failed: {str(e)}")
-        import traceback
-        st.code(traceback.format_exc())
-    finally:
-        if progress_bar:
-            progress_bar.empty()
 
 # Tab 2: Analysis Results
 with tab2:
@@ -1246,39 +1001,22 @@ with tab3:
                             margin: 20px 0;">
                     <h3 style="color: white; margin: 0 0 10px 0;">🚀 Full Screen Visualization</h3>
                     <p style="color: white; margin: 0 0 15px 0;">
-                        Click the button below to open the interactive graph in a new browser tab for the best experience!
+                        Use the 📥 Download button above, then open the file in a browser tab for the full-screen graph.
                     </p>
                 """, unsafe_allow_html=True)
-                
-                # Create a temporary file that can be served
-                if st.session_state.get('viz_path'):
-                    # Show a button to open in new tab
-                    st.markdown(f"""
-                    <a href="file://{st.session_state.viz_path}" target="_blank" 
-                       style="background-color: white; 
-                              color: #667eea; 
-                              padding: 12px 24px; 
-                              text-decoration: none; 
-                              border-radius: 5px; 
-                              font-weight: bold;
-                              display: inline-block;
-                              cursor: pointer;">
-                        🌐 Open Full Screen Graph
-                    </a>
-                    """, unsafe_allow_html=True)
                 
                 st.markdown("</div>", unsafe_allow_html=True)
                 
                 # Also show embedded preview
                 st.markdown("**Preview (Embedded):**")
-                components.html(st.session_state.viz_html, height=600, scrolling=False)
+                show_html_isolated(st.session_state.viz_html, height=600)
                 
             else:
                 # Embedded mode with custom or default height
                 height_to_use = custom_height if display_mode == "Custom Height" else 800
                 
                 # Display the HTML visualization with better styling
-                components.html(st.session_state.viz_html, height=height_to_use, scrolling=False)
+                show_html_isolated(st.session_state.viz_html, height=height_to_use)
                 
                 # Add tips below
                 st.markdown("""
