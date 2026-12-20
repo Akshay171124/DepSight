@@ -1,6 +1,6 @@
 # LLM provider comparison: `cdd explain`
 
-One run of `cdd explain test_circular_project` (cycle 1, the default). Only the Ollama run has been made so far; see [Anthropic: not measured](#anthropic-not-measured). Everything below was measured on the machine and date shown; it is a single sample, not a benchmark, and says nothing about other prompts, models or hardware.
+One run of `cdd explain test_circular_project` (cycle 1, the default) per model. Only the Ollama run has been made so far; see [Anthropic: not measured](#anthropic-not-measured). Everything below was measured on the machine and date shown; it is a single sample, not a benchmark, and says nothing about other prompts, models or hardware.
 
 ## Setup
 
@@ -16,27 +16,31 @@ One run of `cdd explain test_circular_project` (cycle 1, the default). Only the 
 - *LLM call* is `LLMResponse.latency_s`, the time spent in `generate()`, retries included. The run used the default `LLM_MAX_RETRIES=2`.
 - *Input / output tokens* are what each provider reported: Ollama's `prompt_eval_count` / `eval_count`, Anthropic's `usage.input_tokens` / `usage.output_tokens`. The two providers use different tokenizers, so their counts would not be directly comparable.
 - `cdd explain` prints all of these on its last line.
-- `OLLAMA_TIMEOUT` was raised to 900 s for this run because on this machine the call takes longer than the default 120 s (317.8 s here). With the default, the same command ends with `Ollama ReadTimeout: no response within 120 s`.
+- `OLLAMA_TIMEOUT` was raised to 900 s for the Ollama run because on this machine the call takes longer than the default 120 s (317.8 s here). With the default, the same command ends with `Ollama ReadTimeout: no response within 120 s` (checked: 182 s wall clock, one attempt).
 
 ## Results
 
-| Provider | Model | Settings | Exit | Wall clock | LLM call | Input tokens | Output tokens | Stop reason |
-|---|---|---|---|---|---|---|---|---|
-| Ollama | `codellama:13b` | `LLM_PROVIDER=ollama OLLAMA_MODEL=codellama:13b OLLAMA_TIMEOUT=900` | 0 | 389.6 s | 317.8 s | 3,210 | 436 | `stop` |
-| Anthropic | `claude-opus-5-5` | `LLM_PROVIDER=anthropic` | not run | — | — | — | — | — |
+| Provider | Model | Settings | Exit | Wall clock | LLM call | Input tokens | Output tokens | Stop reason | Correct? (reviewer judgement) |
+|---|---|---|---|---|---|---|---|---|---|
+| Ollama | `codellama:13b` | `LLM_PROVIDER=ollama OLLAMA_MODEL=codellama:13b OLLAMA_TIMEOUT=900` | 0 | 389.6 s | 317.8 s | 3,210 | 436 | `stop` | **No.** (1) Says `models/user.py` and `services/order_service.py` "import each other"; neither imports the other (they are linked only through other files). (2) The fix moves one import in `models/user.py` to the bottom of the file; that import is still there, so the edge remains (checked: with the fix applied to a copy, `cdd analyze` still finds all 29 imports and the same 8-file cycle, score 52.6). (3) Doesn't mention the other files or loops in the cycle (e.g. `utils/formatter.py` ↔ `utils/validator.py`, `services/order_service.py` ↔ `services/payment_service.py`). The pattern it cites, "Reorganize Import Order to Break Cycle", does exist (`knowledge_base/patterns/import_reorganization.yaml`). |
+| Anthropic | `claude-opus-5-5` | `LLM_PROVIDER=anthropic` | not run | — | — | — | — | — | — |
+| Anthropic | `claude-sonnet-5-5` | `LLM_PROVIDER=anthropic ANTHROPIC_MODEL=claude-sonnet-5-5` | not run | — | — | — | — | — | — |
+
+**Correct?** is a reviewer's judgement, not a measurement: here, Claude Code reading the answer against the sample project's code. An answer counts as correct only if (1) every import relationship it states exists in the code, and (2) its recommended fix, applied as described, would make `cdd analyze` stop reporting the cycle. Cycle 1 is one strongly connected component of 8 files and 17 import edges (`cdd analyze test_circular_project -v` lists them); `models/user.py → services/user_service.py → models/user.py` is only the example loop the tool prints.
 
 ## Anthropic: not measured
 
-The Anthropic run was not made: no Console account with API credits was available when this was written. Nothing in this document describes Claude's output, latency or token use. The provider itself is covered by offline tests (`tests/test_providers.py`): fake clients, and the real SDK against a mock HTTP transport. Without credentials, `cdd explain` fails before any request is sent: `Anthropic TypeError: "Could not resolve authentication method. …"`.
+The Anthropic runs (`claude-opus-5-5`, the default, and `claude-sonnet-5-5`) were not made: no Console account with API credits was available when this was written. Nothing in this document describes Claude's output, latency, token use or correctness. The provider itself is covered by offline tests (`tests/test_providers.py`): fake clients, and the real SDK against a mock HTTP transport. Without credentials, `cdd explain` fails before any request is sent: `Anthropic TypeError: "Could not resolve authentication method. …"`.
 
 To add the measurement, with an account that has credits:
 
 ```bash
 ant auth login                      # or: export ANTHROPIC_API_KEY=...
 LLM_PROVIDER=anthropic COLUMNS=10000 TERM=dumb cdd explain test_circular_project
+LLM_PROVIDER=anthropic ANTHROPIC_MODEL=claude-sonnet-5-5 COLUMNS=10000 TERM=dumb cdd explain test_circular_project
 ```
 
-Then add a row to the table from the last line of the output, and its full output as a section below.
+Then fill each row from the last line of its output, grade it with the rule above, and add its full output as a section below.
 
 ## Raw output: Ollama (`codellama:13b`)
 
