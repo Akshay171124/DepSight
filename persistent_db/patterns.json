@@ -31,7 +31,198 @@
       "constructor injection",
       "decoupling",
       "testability"
-    ]
+    ],
+    "source_file": "knowledge_base/patterns/dependency_injection.yaml"
+  },
+  {
+    "pattern_id": "conditional_import",
+    "title": "Use Conditional Import Based on Context",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "conditional_import",
+    "complexity": "low",
+    "framework": "generic",
+    "problem_description": "A module needs different implementations based on environment,\nplatform, or configuration. The conditional logic causes\nunnecessary imports that create circular dependencies.\n",
+    "symptoms": [
+      "Different code paths for different environments",
+      "Platform-specific imports (Windows vs Linux)",
+      "Optional dependency handling",
+      "Feature flags affecting imports"
+    ],
+    "solution_description": "Use conditional imports with try/except or if statements to\nonly import what's needed in the current context. This avoids\nloading modules that might cause circular dependencies.\n",
+    "before_code": "# utils.py\nfrom windows_impl import WindowsHandler  # Circular on Linux!\nfrom linux_impl import LinuxHandler      # Circular on Windows!\nimport platform\n\ndef get_handler():\n    if platform.system() == 'Windows':\n        return WindowsHandler()\n    return LinuxHandler()\n",
+    "after_code": "# utils.py\nimport platform\n\ndef get_handler():\n    if platform.system() == 'Windows':\n        from windows_impl import WindowsHandler\n        return WindowsHandler()\n    else:\n        from linux_impl import LinuxHandler\n        return LinuxHandler()\n\n# --- OR for optional dependencies ---\n\n# utils.py\ntry:\n    from optional_module import FastProcessor\n    HAS_FAST = True\nexcept ImportError:\n    HAS_FAST = False\n\ndef get_processor():\n    if HAS_FAST:\n        return FastProcessor()\n    from fallback import SlowProcessor\n    return SlowProcessor()\n",
+    "step_by_step": [
+      "Identify imports that aren't always needed",
+      "Move imports inside conditional blocks",
+      "Use try/except for optional dependencies",
+      "Test all code paths",
+      "Document why imports are conditional"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "conditional import",
+      "optional import",
+      "try except import",
+      "platform specific",
+      "feature flag"
+    ],
+    "source_file": "knowledge_base/patterns/conditional_import.yaml"
+  },
+  {
+    "pattern_id": "package_restructure",
+    "title": "Restructure Package to Eliminate Cycles",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "restructure",
+    "complexity": "high",
+    "framework": "generic",
+    "problem_description": "The package structure itself causes circular dependencies.\nModules are organized by technical layer (models, views, utils)\ninstead of by feature, causing cross-cutting imports.\n",
+    "symptoms": [
+      "Many __init__.py files with circular imports",
+      "Modules organized by type, not feature",
+      "Changes require touching many packages",
+      "Import errors when adding new features"
+    ],
+    "solution_description": "Restructure the package to organize by feature/domain instead\nof by technical layer. Each feature package is self-contained\nwith its own models, services, and utilities.\n",
+    "before_code": "# Layered structure (causes cycles)\nmyapp/\n\u251c\u2500\u2500 models/\n\u2502   \u251c\u2500\u2500 __init__.py\n\u2502   \u251c\u2500\u2500 user.py      # imports from services.auth\n\u2502   \u2514\u2500\u2500 order.py     # imports from services.order\n\u251c\u2500\u2500 services/\n\u2502   \u251c\u2500\u2500 __init__.py\n\u2502   \u251c\u2500\u2500 auth.py      # imports from models.user (circular!)\n\u2502   \u2514\u2500\u2500 order.py     # imports from models.order (circular!)\n\u2514\u2500\u2500 utils/\n    \u2514\u2500\u2500 helpers.py   # imported by everyone\n\n# models/user.py\nfrom services.auth import hash_password  # Circular!\n\nclass User:\n    def set_password(self, pwd):\n        self.password = hash_password(pwd)\n\n# services/auth.py\nfrom models.user import User  # Circular!\n\ndef hash_password(pwd):\n    return pwd.encode()\n",
+    "after_code": "# Feature-based structure (no cycles)\nmyapp/\n\u251c\u2500\u2500 users/              # User feature package\n\u2502   \u251c\u2500\u2500 __init__.py\n\u2502   \u251c\u2500\u2500 models.py       # User model\n\u2502   \u251c\u2500\u2500 services.py     # User services\n\u2502   \u2514\u2500\u2500 utils.py        # User-specific utilities\n\u251c\u2500\u2500 orders/             # Order feature package\n\u2502   \u251c\u2500\u2500 __init__.py\n\u2502   \u251c\u2500\u2500 models.py\n\u2502   \u251c\u2500\u2500 services.py\n\u2502   \u2514\u2500\u2500 utils.py\n\u2514\u2500\u2500 shared/             # Truly shared code\n    \u251c\u2500\u2500 __init__.py\n    \u2514\u2500\u2500 crypto.py       # Shared crypto utilities\n\n# users/models.py\nfrom myapp.shared.crypto import hash_password\n\nclass User:\n    def set_password(self, pwd):\n        self.password = hash_password(pwd)\n\n# users/services.py\nfrom .models import User  # Local import, no cycle\n\ndef create_user(email, password):\n    user = User(email)\n    user.set_password(password)\n    return user\n\n# shared/crypto.py (no dependencies on features)\ndef hash_password(pwd):\n    return pwd.encode()\n",
+    "step_by_step": [
+      "Map out current dependencies",
+      "Identify feature boundaries",
+      "Create new package structure",
+      "Move code to feature packages",
+      "Extract truly shared code to shared/",
+      "Update all imports",
+      "Test thoroughly"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "package structure",
+      "restructure",
+      "vertical slice",
+      "feature package",
+      "domain driven",
+      "modular architecture"
+    ],
+    "source_file": "knowledge_base/patterns/package_restructure.yaml"
+  },
+  {
+    "pattern_id": "adapter_pattern",
+    "title": "Use Adapter to Decouple Incompatible Interfaces",
+    "anti_pattern": "tight_coupling",
+    "refactoring_strategy": "adapter",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Module A needs to use Module B, but B's interface doesn't match\nwhat A expects. A imports B to adapt it, and B might import A\nfor configuration, creating a cycle.\n",
+    "symptoms": [
+      "Interface mismatch between modules",
+      "Wrapper code mixed with business logic",
+      "Hard to swap implementations",
+      "Circular imports for adaptation"
+    ],
+    "solution_description": "Create an adapter class that wraps the incompatible interface\nand presents the expected interface. Put the adapter in a\nseparate module that breaks the circular dependency.\n",
+    "before_code": "# analytics.py\nfrom external_api import ExternalAnalytics  # Circular!\n\nclass Analytics:\n    def __init__(self):\n        self.external = ExternalAnalytics()\n    \n    def track(self, event, data):\n        # Adapt interface inline\n        self.external.send_event({\n            'event_name': event,\n            'payload': data,\n            'timestamp': time.time()\n        })\n\n# external_api.py\nfrom analytics import Analytics  # Circular for config!\n\nclass ExternalAnalytics:\n    def send_event(self, event_dict):\n        # ... send to external service\n",
+    "after_code": "# adapters/analytics_adapter.py (new)\nclass AnalyticsAdapter:\n    \"\"\"Adapts ExternalAnalytics to our expected interface.\"\"\"\n    \n    def __init__(self, external_client):\n        self._client = external_client\n    \n    def track(self, event: str, data: dict):\n        \"\"\"Our standard interface.\"\"\"\n        self._client.send_event({\n            'event_name': event,\n            'payload': data,\n            'timestamp': time.time()\n        })\n\n# analytics.py (no external import)\nfrom adapters.analytics_adapter import AnalyticsAdapter\n\nclass Analytics:\n    def __init__(self, adapter: AnalyticsAdapter):\n        self.adapter = adapter\n    \n    def track(self, event, data):\n        self.adapter.track(event, data)\n\n# bootstrap.py (wire up)\nfrom external_api import ExternalAnalytics\nfrom adapters.analytics_adapter import AnalyticsAdapter\nfrom analytics import Analytics\n\nexternal = ExternalAnalytics()\nadapter = AnalyticsAdapter(external)\nanalytics = Analytics(adapter)\n",
+    "step_by_step": [
+      "Identify the incompatible interface",
+      "Define the expected interface",
+      "Create adapter class that bridges them",
+      "Move adapter to separate module",
+      "Inject adapter instead of direct dependency",
+      "Wire up in bootstrap/main"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "adapter",
+      "wrapper",
+      "interface adaptation",
+      "ports and adapters",
+      "hexagonal architecture",
+      "dependency inversion"
+    ],
+    "source_file": "knowledge_base/patterns/adapter_pattern.yaml"
+  },
+  {
+    "pattern_id": "observer_decoupled",
+    "title": "Decoupled Observer Pattern",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "observer",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Observers need to import the subject to register themselves,\nand the subject needs to import observers to notify them.\nThis bidirectional relationship creates circular dependencies.\n",
+    "symptoms": [
+      "Subject imports all observers",
+      "Observers import subject",
+      "Adding observer requires modifying subject",
+      "Tightly coupled notification system"
+    ],
+    "solution_description": "Decouple observers from the subject by using a subscription\nmechanism where observers register callbacks. The subject\ndoesn't need to know about observer types.\n",
+    "before_code": "# subject.py\nfrom observer_a import ObserverA  # Circular!\nfrom observer_b import ObserverB  # Circular!\n\nclass Subject:\n    def __init__(self):\n        self.observers = [ObserverA(), ObserverB()]\n    \n    def notify(self, event):\n        for obs in self.observers:\n            obs.update(event)\n\n# observer_a.py\nfrom subject import Subject  # Circular!\n\nclass ObserverA:\n    def __init__(self):\n        self.subject = Subject()\n    \n    def update(self, event):\n        print(f\"A got: {event}\")\n",
+    "after_code": "# subject.py (no observer imports)\nclass Subject:\n    def __init__(self):\n        self._observers = []\n    \n    def subscribe(self, callback):\n        \"\"\"Register a callback function.\"\"\"\n        self._observers.append(callback)\n        return lambda: self._observers.remove(callback)\n    \n    def notify(self, event):\n        for callback in self._observers:\n            callback(event)\n\n# observer_a.py (no subject import needed for type)\nclass ObserverA:\n    def __init__(self):\n        pass\n    \n    def handle_event(self, event):\n        print(f\"A got: {event}\")\n\n# main.py (wire up)\nfrom subject import Subject\nfrom observer_a import ObserverA\nfrom observer_b import ObserverB\n\nsubject = Subject()\nobs_a = ObserverA()\nobs_b = ObserverB()\n\n# Subscribe with callbacks\nunsubscribe_a = subject.subscribe(obs_a.handle_event)\nunsubscribe_b = subject.subscribe(obs_b.handle_event)\n\nsubject.notify(\"hello\")  # Both observers notified\n\nunsubscribe_a()  # Can unsubscribe\nsubject.notify(\"world\")  # Only B notified\n",
+    "step_by_step": [
+      "Remove observer imports from subject",
+      "Change subject to store callbacks instead of observers",
+      "Add subscribe() method that accepts callbacks",
+      "Return unsubscribe function for cleanup",
+      "Wire up subscriptions at application startup",
+      "Remove subject reference from observers if not needed"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "observer",
+      "subscribe",
+      "callback",
+      "event notification",
+      "publish subscribe",
+      "decoupling"
+    ],
+    "source_file": "knowledge_base/patterns/observer_decoupled.yaml"
+  },
+  {
+    "pattern_id": "mediator_pattern",
+    "title": "Introduce Mediator to Break Cycle",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "mediator_pattern",
+    "complexity": "high",
+    "framework": "generic",
+    "problem_description": "Multiple modules communicate directly with each other, creating \na web of dependencies. Each module knows about several others,\nmaking the system hard to understand and modify.\n",
+    "symptoms": [
+      "Multiple modules with circular dependencies",
+      "Complex import graphs",
+      "Changes ripple through many modules",
+      "Hard to test modules in isolation",
+      "Spaghetti architecture"
+    ],
+    "solution_description": "Introduce a mediator module that handles all communication between\nthe other modules. Each module only knows about the mediator, not\neach other. This converts a many-to-many relationship into a \nhub-and-spoke pattern.\n",
+    "before_code": "# user.py\nfrom notification import send_notification\nfrom analytics import track_event\n\nclass User:\n    def register(self):\n        send_notification(\"Welcome!\")  # Direct dependency\n        track_event(\"user_registered\")  # Direct dependency\n\n# notification.py\nfrom user import User  # Circular!\nfrom analytics import track_event\n\ndef send_notification(msg):\n    track_event(\"notification_sent\")\n    print(msg)\n",
+    "after_code": "# mediator.py (new)\nclass AppMediator:\n    def __init__(self):\n        self.notification = None\n        self.analytics = None\n        self.user = None\n    \n    def user_registered(self, user):\n        self.notification.send(\"Welcome!\")\n        self.analytics.track(\"user_registered\")\n\n# user.py\nclass User:\n    def __init__(self, mediator):\n        self.mediator = mediator\n    \n    def register(self):\n        self.mediator.user_registered(self)\n\n# notification.py (no imports from other modules)\nclass NotificationService:\n    def send(self, msg):\n        print(msg)\n",
+    "step_by_step": [
+      "Identify the group of modules with circular dependencies",
+      "Create a new mediator module",
+      "Define methods in mediator for each type of interaction",
+      "Update each module to use mediator instead of direct imports",
+      "Remove direct dependencies between modules",
+      "Wire up the mediator at application startup"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "mediator",
+      "hub and spoke",
+      "message broker",
+      "event bus",
+      "decoupling",
+      "coordinator"
+    ],
+    "source_file": "knowledge_base/patterns/mediator_pattern.yaml"
   },
   {
     "pattern_id": "type_checking_guard",
@@ -61,7 +252,345 @@
       "type hints",
       "forward reference",
       "annotations"
-    ]
+    ],
+    "source_file": "knowledge_base/patterns/type_checking_guard.yaml"
+  },
+  {
+    "pattern_id": "proxy_pattern",
+    "title": "Use Proxy for Deferred Dependency Resolution",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "proxy",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "A class needs a reference to another class at construction time,\nbut that class isn't available yet due to circular imports.\nA proxy can stand in until the real object is available.\n",
+    "symptoms": [
+      "Need object reference before it's importable",
+      "Circular dependency during initialization",
+      "Object not used until later in execution",
+      "Want to defer resolution"
+    ],
+    "solution_description": "Create a proxy object that defers the actual import/lookup\nuntil the proxied object is actually used. The proxy forwards\nall attribute access and method calls to the real object.\n",
+    "before_code": "# client.py\nfrom server import Server  # Circular!\n\nclass Client:\n    def __init__(self):\n        self.server = Server()  # Needs Server immediately\n    \n    def send(self, data):\n        return self.server.receive(data)\n\n# server.py\nfrom client import Client  # Circular!\n\nclass Server:\n    def __init__(self):\n        self.clients = []\n",
+    "after_code": "# proxy.py\nclass LazyProxy:\n    \"\"\"Proxy that defers import until first use.\"\"\"\n    \n    def __init__(self, module_path, class_name):\n        self._module_path = module_path\n        self._class_name = class_name\n        self._instance = None\n    \n    def _load(self):\n        if self._instance is None:\n            import importlib\n            module = importlib.import_module(self._module_path)\n            cls = getattr(module, self._class_name)\n            self._instance = cls()\n        return self._instance\n    \n    def __getattr__(self, name):\n        return getattr(self._load(), name)\n    \n    def __call__(self, *args, **kwargs):\n        return self._load()(*args, **kwargs)\n\n# client.py (no direct import)\nfrom proxy import LazyProxy\n\nclass Client:\n    def __init__(self):\n        self.server = LazyProxy('server', 'Server')\n    \n    def send(self, data):\n        # Server is imported here, when actually needed\n        return self.server.receive(data)\n\n# server.py (no circular import needed)\nclass Server:\n    def __init__(self):\n        self.clients = []\n    \n    def receive(self, data):\n        return f\"Received: {data}\"\n",
+    "step_by_step": [
+      "Create a LazyProxy class",
+      "Replace direct imports with proxy creation",
+      "Proxy loads real object on first attribute access",
+      "Test that behavior is unchanged",
+      "Consider caching the loaded instance"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "proxy",
+      "lazy proxy",
+      "deferred loading",
+      "virtual proxy",
+      "forwarding"
+    ],
+    "source_file": "knowledge_base/patterns/proxy_pattern.yaml"
+  },
+  {
+    "pattern_id": "import_reorganization",
+    "title": "Reorganize Import Order to Break Cycle",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "import_reorganization",
+    "complexity": "low",
+    "framework": "generic",
+    "problem_description": "Two modules have a circular dependency, but the import in one\nof them is only used after module initialization is complete.\nMoving the import to the bottom of the file can break the cycle.\n",
+    "symptoms": [
+      "ImportError only happens sometimes",
+      "Import order affects whether error occurs",
+      "Imported item used only in functions, not at module level",
+      "Quick fix needed without restructuring"
+    ],
+    "solution_description": "Move the problematic import to the bottom of the module, after\nall class and function definitions. This allows the module to\nfully initialize before the circular import is resolved.\n",
+    "before_code": "# a.py\nfrom b import B  # Fails! b.py needs A but A isn't defined yet\n\nclass A:\n    def method(self):\n        return B()\n\n# b.py\nfrom a import A\n\nclass B:\n    def method(self):\n        return A()\n",
+    "after_code": "# a.py\nclass A:\n    def method(self):\n        return B()\n\n# Import at bottom - A is now fully defined\nfrom b import B\n\n# b.py\nclass B:\n    def method(self):\n        return A()\n\n# Import at bottom - B is now fully defined\nfrom a import A\n",
+    "step_by_step": [
+      "Identify which module should have import moved",
+      "Ensure the import is only used in functions (not class bodies)",
+      "Move import statement to bottom of file",
+      "Test that both modules can be imported",
+      "Document why import is at bottom (add comment)"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "import order",
+      "bottom import",
+      "deferred import",
+      "module initialization",
+      "import reorganization"
+    ],
+    "source_file": "knowledge_base/patterns/import_reorganization.yaml"
+  },
+  {
+    "pattern_id": "forward_declaration",
+    "title": "Use Forward Declaration for Mutual References",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "forward_declaration",
+    "complexity": "low",
+    "framework": "generic",
+    "problem_description": "Two classes need to reference each other's types, typically for\ntype hints or documentation. This creates circular imports even\nthough the actual types aren't needed at runtime.\n",
+    "symptoms": [
+      "Type hints cause circular imports",
+      "Both classes defined in same logical unit",
+      "Only need type for documentation/hints",
+      "Runtime doesn't actually need the import"
+    ],
+    "solution_description": "Use forward declarations - reference types by string name\ninstead of importing them. Python's type system resolves\nstring annotations at type-checking time, not runtime.\n",
+    "before_code": "# node.py\nfrom tree import Tree  # Circular!\n\nclass Node:\n    def __init__(self, value):\n        self.value = value\n        self.parent: Tree = None\n        self.children: list[Node] = []\n    \n    def get_tree(self) -> Tree:\n        return self.parent\n\n# tree.py\nfrom node import Node  # Circular!\n\nclass Tree:\n    def __init__(self):\n        self.root: Node = None\n    \n    def add_node(self, value) -> Node:\n        node = Node(value)\n        node.parent = self\n        return node\n",
+    "after_code": "# Option 1: String annotations\n# node.py (no import)\nclass Node:\n    def __init__(self, value):\n        self.value = value\n        self.parent: 'Tree' = None  # String forward reference\n        self.children: list['Node'] = []\n    \n    def get_tree(self) -> 'Tree':\n        return self.parent\n\n# tree.py (no import)\nclass Tree:\n    def __init__(self):\n        self.root: 'Node' = None  # String forward reference\n    \n    def add_node(self, value) -> 'Node':\n        from node import Node  # Local import only when needed\n        node = Node(value)\n        node.parent = self\n        return node\n\n# ---\n\n# Option 2: PEP 563 - from __future__ import annotations\n# node.py\nfrom __future__ import annotations  # All annotations become strings\n\nclass Node:\n    def __init__(self, value):\n        self.value = value\n        self.parent: Tree = None  # Works without quotes!\n        self.children: list[Node] = []\n    \n    def get_tree(self) -> Tree:\n        return self.parent\n\n# ---\n\n# Option 3: TYPE_CHECKING guard (most explicit)\n# node.py\nfrom __future__ import annotations\nfrom typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from tree import Tree  # Only imported for type checkers\n\nclass Node:\n    def __init__(self, value):\n        self.value = value\n        self.parent: Tree = None\n    \n    def get_tree(self) -> Tree:\n        return self.parent\n",
+    "step_by_step": [
+      "Identify imports needed only for type hints",
+      "Choose approach (string annotations, future, TYPE_CHECKING)",
+      "Remove runtime imports",
+      "Add forward references",
+      "Verify type checker still works",
+      "Keep runtime imports only where needed"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "forward declaration",
+      "forward reference",
+      "string annotation",
+      "type hint",
+      "PEP 484",
+      "PEP 563",
+      "TYPE_CHECKING"
+    ],
+    "source_file": "knowledge_base/patterns/forward_declaration.yaml"
+  },
+  {
+    "pattern_id": "mixin_extraction",
+    "title": "Extract Mixin to Break Inheritance Cycle",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "mixin",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Two classes inherit from each other or share functionality\nthat creates circular imports. The shared behavior could be\nextracted into a mixin class.\n",
+    "symptoms": [
+      "Classes importing each other for inheritance",
+      "Shared methods duplicated across classes",
+      "Diamond inheritance problems",
+      "Circular imports due to base classes"
+    ],
+    "solution_description": "Extract shared functionality into a mixin class in a separate\nmodule. Both original classes inherit from the mixin without\nimporting each other directly.\n",
+    "before_code": "# models/user.py\nfrom models.auditable import AuditableMixin  # Ok\nfrom models.order import Order  # Circular for type hint!\n\nclass User(AuditableMixin):\n    orders: list[Order]\n    \n    def get_total_spent(self):\n        return sum(o.total for o in self.orders)\n\n# models/order.py\nfrom models.auditable import AuditableMixin\nfrom models.user import User  # Circular!\n\nclass Order(AuditableMixin):\n    user: User\n    \n    def get_user_email(self):\n        return self.user.email\n",
+    "after_code": "# models/mixins.py (shared module)\nclass AuditableMixin:\n    created_at: datetime\n    updated_at: datetime\n    \n    def touch(self):\n        self.updated_at = datetime.now()\n\nclass SerializableMixin:\n    def to_dict(self):\n        return {k: v for k, v in self.__dict__.items() \n                if not k.startswith('_')}\n\n# models/user.py (no order import)\nfrom models.mixins import AuditableMixin, SerializableMixin\nfrom typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from models.order import Order\n\nclass User(AuditableMixin, SerializableMixin):\n    orders: list['Order']\n    \n    def get_total_spent(self):\n        return sum(o.total for o in self.orders)\n\n# models/order.py (no user import)\nfrom models.mixins import AuditableMixin, SerializableMixin\nfrom typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from models.user import User\n\nclass Order(AuditableMixin, SerializableMixin):\n    user: 'User'\n    \n    def get_user_email(self):\n        return self.user.email\n",
+    "step_by_step": [
+      "Identify shared functionality between classes",
+      "Create mixins.py in shared location",
+      "Extract shared methods into mixin classes",
+      "Use TYPE_CHECKING for type hints",
+      "Update classes to inherit from mixins",
+      "Remove circular imports"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "mixin",
+      "multiple inheritance",
+      "composition",
+      "code reuse",
+      "cross-cutting concern",
+      "shared behavior"
+    ],
+    "source_file": "knowledge_base/patterns/mixin_extraction.yaml"
+  },
+  {
+    "pattern_id": "service_locator",
+    "title": "Use Service Locator for Dependency Lookup",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "service_locator",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Modules need to access services/dependencies but importing\nthem directly creates circular dependencies. A centralized\nway to locate services is needed.\n",
+    "symptoms": [
+      "Many modules importing same dependencies",
+      "Circular imports between service consumers and providers",
+      "Hard to swap implementations",
+      "Testing requires complex mocking"
+    ],
+    "solution_description": "Create a service locator that acts as a registry for services.\nModules request services by name/type instead of importing\ndirectly. Services register themselves at startup.\n",
+    "before_code": "# user_service.py\nfrom database import Database  # Circular!\nfrom cache import Cache\nfrom logger import Logger\n\nclass UserService:\n    def __init__(self):\n        self.db = Database()\n        self.cache = Cache()\n        self.logger = Logger()\n\n# database.py\nfrom logger import Logger\nfrom user_service import UserService  # Circular!\n",
+    "after_code": "# locator.py\nclass ServiceLocator:\n    _services = {}\n    \n    @classmethod\n    def register(cls, name, service):\n        cls._services[name] = service\n    \n    @classmethod\n    def get(cls, name):\n        if name not in cls._services:\n            raise KeyError(f\"Service '{name}' not registered\")\n        return cls._services[name]\n    \n    @classmethod\n    def clear(cls):\n        \"\"\"For testing - clear all services.\"\"\"\n        cls._services.clear()\n\n# user_service.py (no direct imports)\nfrom locator import ServiceLocator\n\nclass UserService:\n    def __init__(self):\n        self.db = ServiceLocator.get('database')\n        self.cache = ServiceLocator.get('cache')\n        self.logger = ServiceLocator.get('logger')\n\n# bootstrap.py (wire up at startup)\nfrom locator import ServiceLocator\nfrom database import Database\nfrom cache import Cache\nfrom logger import Logger\n\ndef bootstrap():\n    ServiceLocator.register('database', Database())\n    ServiceLocator.register('cache', Cache())\n    ServiceLocator.register('logger', Logger())\n",
+    "step_by_step": [
+      "Create ServiceLocator class with register/get methods",
+      "Create bootstrap module to wire up services",
+      "Replace direct imports with ServiceLocator.get()",
+      "Register services at application startup",
+      "Use clear() in tests to reset state"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "service locator",
+      "dependency lookup",
+      "registry",
+      "inversion of control",
+      "IoC container"
+    ],
+    "source_file": "knowledge_base/patterns/service_locator.yaml"
+  },
+  {
+    "pattern_id": "module_getattr",
+    "title": "Use Module-Level __getattr__ for Lazy Loading",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "module_getattr",
+    "complexity": "medium",
+    "framework": "python3.7+",
+    "problem_description": "A module exports many names that cause circular imports when\nloaded eagerly. Python 3.7+ allows module-level __getattr__\nto defer loading until actually accessed.\n",
+    "symptoms": [
+      "Module has many exports",
+      "Not all exports used by every importer",
+      "Circular imports during module initialization",
+      "Want to maintain clean public API"
+    ],
+    "solution_description": "Use PEP 562's module-level __getattr__ to lazily import and\nreturn attributes only when they're accessed. This defers\ncircular imports until the attribute is actually needed.\n",
+    "before_code": "# mypackage/__init__.py\nfrom .models import User, Order, Product  # Circular!\nfrom .services import UserService, OrderService\nfrom .utils import helper, formatter\n\n__all__ = ['User', 'Order', 'Product', 'UserService', \n           'OrderService', 'helper', 'formatter']\n\n# All imports happen at package load time\n# Even if consumer only needs 'helper'\n",
+    "after_code": "# mypackage/__init__.py\n__all__ = ['User', 'Order', 'Product', 'UserService',\n           'OrderService', 'helper', 'formatter']\n\ndef __getattr__(name):\n    \"\"\"Lazy loading of package contents.\"\"\"\n    if name in ('User', 'Order', 'Product'):\n        from .models import User, Order, Product\n        globals().update({\n            'User': User, \n            'Order': Order, \n            'Product': Product\n        })\n        return globals()[name]\n    \n    if name in ('UserService', 'OrderService'):\n        from .services import UserService, OrderService\n        globals().update({\n            'UserService': UserService,\n            'OrderService': OrderService\n        })\n        return globals()[name]\n    \n    if name in ('helper', 'formatter'):\n        from .utils import helper, formatter\n        globals().update({\n            'helper': helper,\n            'formatter': formatter\n        })\n        return globals()[name]\n    \n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")\n\ndef __dir__():\n    \"\"\"Support dir() for discoverability.\"\"\"\n    return __all__\n",
+    "step_by_step": [
+      "Remove eager imports from __init__.py",
+      "Define __getattr__(name) function at module level",
+      "Import and cache attributes on first access",
+      "Update globals() to avoid repeated imports",
+      "Define __dir__() for IDE support",
+      "Keep __all__ for documentation"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "__getattr__",
+      "PEP 562",
+      "lazy loading",
+      "module attribute",
+      "deferred import",
+      "package init"
+    ],
+    "source_file": "knowledge_base/patterns/module_getattr.yaml"
+  },
+  {
+    "pattern_id": "abstract_base_class",
+    "title": "Use Abstract Base Class for Interface",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "abstract_base_class",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Module A depends on concrete implementations in Module B, and \nvice versa. The dependency could be broken by depending on\nabstractions instead of concretions (Dependency Inversion Principle).\n",
+    "symptoms": [
+      "Tight coupling to concrete classes",
+      "Need isinstance() checks",
+      "Want to enforce interface contracts",
+      "Multiple implementations possible"
+    ],
+    "solution_description": "Create an Abstract Base Class (ABC) in a shared module that defines\nthe interface. Both modules depend on the abstraction instead of\neach other. Concrete classes inherit from the ABC.\n",
+    "before_code": "# storage.py\nfrom processor import DataProcessor  # Circular!\n\nclass Storage:\n    def __init__(self, processor: DataProcessor):\n        self.processor = processor\n    \n    def save(self, data):\n        processed = self.processor.process(data)\n        self._write(processed)\n\n# processor.py\nfrom storage import Storage  # Circular!\n\nclass DataProcessor:\n    def __init__(self, storage: Storage):\n        self.storage = storage\n    \n    def process(self, data):\n        return data.strip()\n",
+    "after_code": "# interfaces.py (new shared module)\nfrom abc import ABC, abstractmethod\n\nclass StorageInterface(ABC):\n    @abstractmethod\n    def save(self, data) -> None: ...\n    \n    @abstractmethod\n    def load(self, key) -> str: ...\n\nclass ProcessorInterface(ABC):\n    @abstractmethod\n    def process(self, data) -> str: ...\n\n# storage.py (depends on interface)\nfrom interfaces import StorageInterface, ProcessorInterface\n\nclass Storage(StorageInterface):\n    def __init__(self, processor: ProcessorInterface):\n        self.processor = processor\n    \n    def save(self, data):\n        processed = self.processor.process(data)\n        self._write(processed)\n    \n    def load(self, key):\n        return self._read(key)\n\n# processor.py (depends on interface)\nfrom interfaces import StorageInterface, ProcessorInterface\n\nclass DataProcessor(ProcessorInterface):\n    def __init__(self, storage: StorageInterface):\n        self.storage = storage\n    \n    def process(self, data):\n        return data.strip()\n",
+    "step_by_step": [
+      "Identify concrete classes causing circular dependencies",
+      "Create interfaces.py with Abstract Base Classes",
+      "Define @abstractmethod for each required method",
+      "Update concrete classes to inherit from ABCs",
+      "Change type hints to use interfaces",
+      "Remove direct imports between modules"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "ABC",
+      "abstract base class",
+      "interface",
+      "dependency inversion",
+      "SOLID",
+      "abstraction",
+      "inheritance"
+    ],
+    "source_file": "knowledge_base/patterns/abstract_base_class.yaml"
+  },
+  {
+    "pattern_id": "singleton_lazy",
+    "title": "Use Lazy Singleton to Break Init-Time Cycles",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "lazy_singleton",
+    "complexity": "low",
+    "framework": "generic",
+    "problem_description": "A singleton object is created at module load time, and its\ninitialization requires importing modules that create a\ncircular dependency. The singleton isn't needed until later.\n",
+    "symptoms": [
+      "Singleton created at import time",
+      "Initialization triggers circular imports",
+      "Global state causing issues",
+      "Singleton pattern with eager initialization"
+    ],
+    "solution_description": "Change the singleton to lazy initialization - create the\ninstance only when first accessed, not at module load time.\nThis defers the circular import until it's actually needed.\n",
+    "before_code": "# config.py\nfrom database import Database  # Circular!\n\nclass Config:\n    _instance = None\n    \n    def __new__(cls):\n        if cls._instance is None:\n            cls._instance = super().__new__(cls)\n            cls._instance.db = Database()  # Created at import!\n        return cls._instance\n\n# Singleton created when module is imported\nconfig = Config()\n\n# database.py\nfrom config import config  # Circular!\n\nclass Database:\n    def __init__(self):\n        self.url = config.db_url\n",
+    "after_code": "# config.py\nclass Config:\n    _instance = None\n    \n    def __new__(cls):\n        if cls._instance is None:\n            cls._instance = super().__new__(cls)\n        return cls._instance\n    \n    def __init__(self):\n        self._db = None  # Lazy!\n    \n    @property\n    def db(self):\n        if self._db is None:\n            from database import Database  # Lazy import\n            self._db = Database()\n        return self._db\n\ndef get_config():\n    \"\"\"Factory function for lazy access.\"\"\"\n    return Config()\n\n# database.py\nclass Database:\n    def __init__(self):\n        from config import get_config\n        self.url = get_config().db_url\n\n# --- OR use module-level lazy singleton ---\n\n# config.py\n_config = None\n\ndef get_config():\n    global _config\n    if _config is None:\n        _config = Config()\n        _config._initialize()  # Lazy init\n    return _config\n\nclass Config:\n    def _initialize(self):\n        from database import Database\n        self.db = Database()\n",
+    "step_by_step": [
+      "Remove module-level singleton instantiation",
+      "Create get_instance() or get_config() function",
+      "Move initialization logic to lazy properties",
+      "Use lazy imports inside initialization",
+      "Replace direct access with function calls",
+      "Test singleton behavior is preserved"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "singleton",
+      "lazy initialization",
+      "deferred init",
+      "lazy property",
+      "global state"
+    ],
+    "source_file": "knowledge_base/patterns/singleton_lazy.yaml"
+  },
+  {
+    "pattern_id": "command_pattern",
+    "title": "Use Command Pattern to Decouple Invoker from Receiver",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "command",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "The invoker (e.g., UI, API handler) directly imports and calls\nmethods on receivers (services, models). This creates tight\ncoupling and potential circular dependencies.\n",
+    "symptoms": [
+      "Handler directly imports many services",
+      "Hard to add new operations without modifying handler",
+      "Operations not reusable",
+      "Circular imports between handlers and services"
+    ],
+    "solution_description": "Encapsulate each operation as a command object. The invoker\nonly knows about the command interface. Commands know their\nreceivers. This decouples who requests from who performs.\n",
+    "before_code": "# api_handler.py\nfrom user_service import UserService  # Circular!\nfrom order_service import OrderService\nfrom email_service import EmailService\n\nclass APIHandler:\n    def __init__(self):\n        self.users = UserService()\n        self.orders = OrderService()\n        self.email = EmailService()\n    \n    def handle(self, action, data):\n        if action == 'create_user':\n            user = self.users.create(data)\n            self.email.send_welcome(user)\n            return user\n        elif action == 'create_order':\n            order = self.orders.create(data)\n            self.email.send_confirmation(order)\n            return order\n",
+    "after_code": "# commands/base.py\nfrom abc import ABC, abstractmethod\n\nclass Command(ABC):\n    @abstractmethod\n    def execute(self) -> any:\n        pass\n\n# commands/create_user.py\nfrom commands.base import Command\nfrom user_service import UserService\nfrom email_service import EmailService\n\nclass CreateUserCommand(Command):\n    def __init__(self, data: dict, user_svc: UserService, \n                 email_svc: EmailService):\n        self.data = data\n        self.user_svc = user_svc\n        self.email_svc = email_svc\n    \n    def execute(self):\n        user = self.user_svc.create(self.data)\n        self.email_svc.send_welcome(user)\n        return user\n\n# commands/create_order.py\nfrom commands.base import Command\n\nclass CreateOrderCommand(Command):\n    def __init__(self, data: dict, order_svc, email_svc):\n        self.data = data\n        self.order_svc = order_svc\n        self.email_svc = email_svc\n    \n    def execute(self):\n        order = self.order_svc.create(self.data)\n        self.email_svc.send_confirmation(order)\n        return order\n\n# api_handler.py (only knows Command)\nfrom commands.base import Command\n\nclass APIHandler:\n    def handle(self, command: Command):\n        return command.execute()\n\n# main.py (wire up)\nfrom api_handler import APIHandler\nfrom commands.create_user import CreateUserCommand\n\nhandler = APIHandler()\ncmd = CreateUserCommand(data, user_svc, email_svc)\nresult = handler.handle(cmd)\n",
+    "step_by_step": [
+      "Create Command base class/interface",
+      "Create concrete command for each operation",
+      "Commands receive their dependencies via constructor",
+      "Handler only accepts Command interface",
+      "Build commands with proper dependencies at call site",
+      "Execute commands through handler"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "command pattern",
+      "encapsulate operation",
+      "CQRS",
+      "action",
+      "transaction",
+      "behavioral pattern"
+    ],
+    "source_file": "knowledge_base/patterns/command_pattern.yaml"
   },
   {
     "pattern_id": "extract_interface",
@@ -94,7 +623,317 @@
       "interface",
       "protocol",
       "dependency injection"
-    ]
+    ],
+    "source_file": "knowledge_base/patterns/extract_interface.yaml"
+  },
+  {
+    "pattern_id": "event_driven",
+    "title": "Use Events/Signals to Decouple Modules",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "event_driven",
+    "complexity": "high",
+    "framework": "generic",
+    "problem_description": "Modules are tightly coupled because they need to notify each other\nof state changes. Module A calls functions in B when something happens,\nand B calls functions in A. This creates bidirectional dependencies.\n",
+    "symptoms": [
+      "Modules notify each other of events",
+      "State changes trigger cross-module actions",
+      "Observer pattern needed but implemented poorly",
+      "Want loose coupling for extensibility"
+    ],
+    "solution_description": "Implement an event-driven architecture where modules emit events\ninstead of calling each other directly. An event bus or signal\nsystem handles the communication. Modules subscribe to events\nthey care about without knowing who emits them.\n",
+    "before_code": "# user_service.py\nfrom email_service import send_welcome_email  # Circular!\nfrom analytics import track_signup\n\nclass UserService:\n    def register(self, email):\n        user = User(email)\n        user.save()\n        send_welcome_email(user)  # Direct call\n        track_signup(user)  # Direct call\n        return user\n\n# email_service.py\nfrom user_service import UserService  # Circular!\n\ndef send_welcome_email(user):\n    # sends email\n    pass\n",
+    "after_code": "# events.py (new event bus)\nfrom collections import defaultdict\n\nclass EventBus:\n    _subscribers = defaultdict(list)\n    \n    @classmethod\n    def subscribe(cls, event_type, handler):\n        cls._subscribers[event_type].append(handler)\n    \n    @classmethod\n    def emit(cls, event_type, data):\n        for handler in cls._subscribers[event_type]:\n            handler(data)\n\n# user_service.py (no direct imports)\nfrom events import EventBus\n\nclass UserService:\n    def register(self, email):\n        user = User(email)\n        user.save()\n        EventBus.emit('user_registered', user)  # Emit event\n        return user\n\n# email_service.py (subscribes to events)\nfrom events import EventBus\n\ndef send_welcome_email(user):\n    print(f\"Welcome {user.email}!\")\n\nEventBus.subscribe('user_registered', send_welcome_email)\n\n# analytics.py (subscribes to events)\nfrom events import EventBus\n\ndef track_signup(user):\n    print(f\"Tracking signup for {user.email}\")\n\nEventBus.subscribe('user_registered', track_signup)\n",
+    "step_by_step": [
+      "Identify cross-module notifications causing cycles",
+      "Create an event bus or use a library (blinker, PyDispatcher)",
+      "Define event types for each notification",
+      "Replace direct calls with event emissions",
+      "Add subscribers in each module",
+      "Wire up subscriptions at startup"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "event driven",
+      "event bus",
+      "signals",
+      "pub/sub",
+      "observer pattern",
+      "loose coupling",
+      "blinker",
+      "PyDispatcher"
+    ],
+    "source_file": "knowledge_base/patterns/event_driven.yaml"
+  },
+  {
+    "pattern_id": "strategy_pattern",
+    "title": "Use Strategy Pattern to Remove Conditional Dependencies",
+    "anti_pattern": "tight_coupling",
+    "refactoring_strategy": "strategy",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "A module imports multiple implementations and selects between\nthem using conditionals. All implementations are imported even\nwhen only one is used, causing unnecessary circular dependencies.\n",
+    "symptoms": [
+      "if/elif chains selecting implementations",
+      "All options imported at module level",
+      "Adding new options requires modifying core code",
+      "Circular imports from option modules"
+    ],
+    "solution_description": "Define a strategy interface and implement each option as a\nseparate strategy class. The context class accepts a strategy\nat runtime instead of importing all options.\n",
+    "before_code": "# processor.py\nfrom strategy_a import process_a  # Circular!\nfrom strategy_b import process_b  # Circular!\nfrom strategy_c import process_c  # Circular!\n\nclass Processor:\n    def __init__(self, strategy_name):\n        self.strategy = strategy_name\n    \n    def process(self, data):\n        if self.strategy == 'a':\n            return process_a(data)\n        elif self.strategy == 'b':\n            return process_b(data)\n        elif self.strategy == 'c':\n            return process_c(data)\n",
+    "after_code": "# strategies/base.py\nfrom abc import ABC, abstractmethod\n\nclass ProcessingStrategy(ABC):\n    @abstractmethod\n    def process(self, data) -> str:\n        pass\n\n# strategies/strategy_a.py\nfrom .base import ProcessingStrategy\n\nclass StrategyA(ProcessingStrategy):\n    def process(self, data):\n        return f\"A: {data}\"\n\n# strategies/strategy_b.py\nfrom .base import ProcessingStrategy\n\nclass StrategyB(ProcessingStrategy):\n    def process(self, data):\n        return f\"B: {data}\"\n\n# processor.py (no strategy imports!)\nfrom strategies.base import ProcessingStrategy\n\nclass Processor:\n    def __init__(self, strategy: ProcessingStrategy):\n        self.strategy = strategy\n    \n    def process(self, data):\n        return self.strategy.process(data)\n\n# main.py (select strategy at runtime)\nfrom processor import Processor\nfrom strategies.strategy_a import StrategyA\n\nprocessor = Processor(StrategyA())\nresult = processor.process(\"hello\")\n",
+    "step_by_step": [
+      "Define strategy interface (ABC or Protocol)",
+      "Create strategy class for each option",
+      "Modify context to accept strategy via injection",
+      "Remove conditional logic from context",
+      "Select and inject strategy at configuration time",
+      "Remove unnecessary imports"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "strategy pattern",
+      "behavioral pattern",
+      "algorithm selection",
+      "dependency injection",
+      "open closed principle",
+      "polymorphism"
+    ],
+    "source_file": "knowledge_base/patterns/strategy_pattern.yaml"
+  },
+  {
+    "pattern_id": "merge_modules",
+    "title": "Merge Tightly Coupled Modules",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "merge_modules",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Two or more modules are so tightly coupled that they constantly \nimport from each other. Every change in one requires changes in \nthe other. They are effectively one logical unit split artificially.\n",
+    "symptoms": [
+      "Bidirectional imports between modules",
+      "Changes in one module always require changes in the other",
+      "Modules share many internal details",
+      "Difficult to understand one without the other",
+      "High coupling, low cohesion when separated"
+    ],
+    "solution_description": "Merge the tightly coupled modules into a single module. This \nacknowledges the reality that they are one logical unit and \neliminates the artificial boundary causing the circular dependency.\n",
+    "before_code": "# user.py\nfrom profile import Profile\n\nclass User:\n    def __init__(self, name):\n        self.name = name\n        self.profile = Profile(self)\n\n# profile.py\nfrom user import User  # Circular!\n\nclass Profile:\n    def __init__(self, user: User):\n        self.user = user\n        self.bio = \"\"\n",
+    "after_code": "# user.py (merged)\nclass Profile:\n    def __init__(self, user: 'User'):\n        self.user = user\n        self.bio = \"\"\n\nclass User:\n    def __init__(self, name):\n        self.name = name\n        self.profile = Profile(self)\n",
+    "step_by_step": [
+      "Identify modules that are tightly coupled",
+      "Determine which module should absorb the other",
+      "Move all classes/functions to the target module",
+      "Update all imports throughout the codebase",
+      "Delete the now-empty module",
+      "Run tests to verify behavior"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "merge modules",
+      "combine files",
+      "consolidate",
+      "tight coupling",
+      "bidirectional dependency"
+    ],
+    "source_file": "knowledge_base/patterns/merge_modules.yaml"
+  },
+  {
+    "pattern_id": "string_annotation",
+    "title": "Use String Annotations for Forward References",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "string_annotation",
+    "complexity": "low",
+    "framework": "python3.7+",
+    "problem_description": "A type annotation requires importing a class that creates a\ncircular dependency. The import is only needed for the type\nchecker, not at runtime.\n",
+    "symptoms": [
+      "Type hints cause circular imports",
+      "Using TYPE_CHECKING but want simpler solution",
+      "Forward reference needed",
+      "Python 3.7+ available"
+    ],
+    "solution_description": "Use string annotations (quotes around type names) instead of\nimporting the actual class. Python's type checkers understand\nstring annotations and resolve them without runtime imports.\nWith `from __future__ import annotations`, all annotations\nbecome strings automatically.\n",
+    "before_code": "# parent.py\nfrom child import Child  # Circular import for type hint!\n\nclass Parent:\n    def __init__(self):\n        self.children: list[Child] = []\n    \n    def add_child(self, child: Child):\n        self.children.append(child)\n\n# child.py\nfrom parent import Parent  # Circular!\n\nclass Child:\n    def __init__(self, parent: Parent):\n        self.parent = parent\n",
+    "after_code": "# parent.py (no import needed)\nclass Parent:\n    def __init__(self):\n        self.children: list['Child'] = []  # String annotation\n    \n    def add_child(self, child: 'Child'):  # String annotation\n        self.children.append(child)\n\n# child.py (no import needed)  \nclass Child:\n    def __init__(self, parent: 'Parent'):  # String annotation\n        self.parent = parent\n\n# --- OR use future annotations (Python 3.7+) ---\n\n# parent.py\nfrom __future__ import annotations  # Makes ALL annotations strings\n\nclass Parent:\n    def __init__(self):\n        self.children: list[Child] = []  # No quotes needed!\n    \n    def add_child(self, child: Child):\n        self.children.append(child)\n",
+    "step_by_step": [
+      "Identify type hints causing circular imports",
+      "Option A: Wrap type names in quotes ('ClassName')",
+      "Option B: Add `from __future__ import annotations` at top",
+      "Remove the circular import",
+      "Verify type checker still works (mypy, pyright)"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "string annotation",
+      "forward reference",
+      "PEP 563",
+      "future annotations",
+      "type hint",
+      "postponed evaluation"
+    ],
+    "source_file": "knowledge_base/patterns/string_annotation.yaml"
+  },
+  {
+    "pattern_id": "repository_pattern",
+    "title": "Use Repository Pattern to Isolate Data Access",
+    "anti_pattern": "tight_coupling",
+    "refactoring_strategy": "repository",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Domain models directly import database modules, and database\ncode imports models. This creates circular dependencies and\ncouples business logic to data access details.\n",
+    "symptoms": [
+      "Models import database code",
+      "Database code imports models",
+      "Business logic mixed with SQL",
+      "Hard to test without database",
+      "Can't swap database implementations"
+    ],
+    "solution_description": "Create a repository layer that handles all data access. Domain\nmodels don't know about persistence. Repositories return domain\nobjects but hide how they're stored.\n",
+    "before_code": "# models/user.py\nfrom database import db  # Circular!\n\nclass User:\n    def __init__(self, id, name, email):\n        self.id = id\n        self.name = name\n        self.email = email\n    \n    def save(self):\n        db.execute(\"INSERT INTO users ...\", self.__dict__)\n    \n    @classmethod\n    def find(cls, id):\n        row = db.query(\"SELECT * FROM users WHERE id = ?\", id)\n        return cls(**row)\n\n# database.py\nfrom models.user import User  # Circular!\n\nclass Database:\n    def get_all_users(self):\n        rows = self.query(\"SELECT * FROM users\")\n        return [User(**r) for r in rows]\n",
+    "after_code": "# models/user.py (pure domain model, no imports)\nfrom dataclasses import dataclass\n\n@dataclass\nclass User:\n    id: int\n    name: str\n    email: str\n    \n    def change_email(self, new_email: str):\n        # Business logic only\n        if not '@' in new_email:\n            raise ValueError(\"Invalid email\")\n        self.email = new_email\n\n# repositories/base.py\nfrom abc import ABC, abstractmethod\nfrom typing import TypeVar, Generic, Optional, List\n\nT = TypeVar('T')\n\nclass Repository(ABC, Generic[T]):\n    @abstractmethod\n    def get(self, id: int) -> Optional[T]: ...\n    \n    @abstractmethod\n    def save(self, entity: T) -> T: ...\n    \n    @abstractmethod\n    def delete(self, id: int) -> None: ...\n\n# repositories/user_repository.py\nfrom repositories.base import Repository\nfrom models.user import User\nfrom database import db\n\nclass UserRepository(Repository[User]):\n    def get(self, id: int) -> Optional[User]:\n        row = db.query(\"SELECT * FROM users WHERE id = ?\", id)\n        return User(**row) if row else None\n    \n    def save(self, user: User) -> User:\n        if user.id is None:\n            db.execute(\"INSERT INTO users ...\", user.__dict__)\n        else:\n            db.execute(\"UPDATE users ...\", user.__dict__)\n        return user\n    \n    def delete(self, id: int) -> None:\n        db.execute(\"DELETE FROM users WHERE id = ?\", id)\n    \n    def find_by_email(self, email: str) -> Optional[User]:\n        row = db.query(\"SELECT * FROM users WHERE email = ?\", email)\n        return User(**row) if row else None\n\n# services/user_service.py\nfrom repositories.user_repository import UserRepository\nfrom models.user import User\n\nclass UserService:\n    def __init__(self, repo: UserRepository):\n        self.repo = repo\n    \n    def change_user_email(self, user_id: int, new_email: str):\n        user = self.repo.get(user_id)\n        user.change_email(new_email)  # Business logic\n        return self.repo.save(user)   # Persistence\n",
+    "step_by_step": [
+      "Remove persistence code from domain models",
+      "Create repository interface (ABC)",
+      "Implement concrete repository with data access",
+      "Domain models become pure data + business logic",
+      "Services use repositories for persistence",
+      "Inject repositories into services"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "repository",
+      "data access",
+      "persistence",
+      "DDD",
+      "clean architecture",
+      "domain model",
+      "abstraction layer"
+    ],
+    "source_file": "knowledge_base/patterns/repository_pattern.yaml"
+  },
+  {
+    "pattern_id": "common_module_extraction",
+    "title": "Extract Shared Code to Common Module",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "extract_shared_module",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Two modules import from each other because they share common\nfunctionality. The shared code should be in a separate module\nthat both can import without creating a cycle.\n",
+    "symptoms": [
+      "Both modules use the same utility functions",
+      "Shared constants or configurations",
+      "Common base classes used by both",
+      "Code duplication would occur without sharing"
+    ],
+    "solution_description": "Identify the shared functionality and extract it into a new\n\"common\" or \"shared\" module. Both original modules import from\nthe common module, creating a tree structure instead of a cycle.\n",
+    "before_code": "# orders.py\nfrom customers import Customer, format_name  # Circular!\n\nclass Order:\n    def __init__(self, customer: Customer):\n        self.customer = customer\n    \n    def summary(self):\n        return f\"Order for {format_name(self.customer.name)}\"\n\n# customers.py\nfrom orders import Order  # Circular!\n\ndef format_name(name):\n    return name.title()\n\nclass Customer:\n    def __init__(self, name):\n        self.name = name\n    \n    def get_orders(self):\n        return Order.find_by_customer(self)\n",
+    "after_code": "# common.py (new shared module)\ndef format_name(name):\n    return name.title()\n\n# Base classes if needed\nclass BaseEntity:\n    pass\n\n# orders.py\nfrom common import format_name\n\nclass Order:\n    def __init__(self, customer):  # Type hint removed or use Protocol\n        self.customer = customer\n    \n    def summary(self):\n        return f\"Order for {format_name(self.customer.name)}\"\n\n# customers.py\nfrom common import format_name\n\nclass Customer:\n    def __init__(self, name):\n        self.name = name\n",
+    "step_by_step": [
+      "Identify shared code between circular modules",
+      "Create a new common.py (or utils.py, shared.py)",
+      "Move shared functions, constants, base classes to common",
+      "Update imports in both modules to use common",
+      "Remove direct imports between the modules",
+      "Test that functionality is preserved"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "common module",
+      "shared utilities",
+      "extract",
+      "utils",
+      "helpers",
+      "base module"
+    ],
+    "source_file": "knowledge_base/patterns/common_module_extraction.yaml"
+  },
+  {
+    "pattern_id": "module_splitting",
+    "title": "Split Large Module to Eliminate Internal Cycles",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "split_module",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "A large module has grown to contain classes that reference\neach other. While not a cross-module cycle, the file is hard\nto maintain and could be split into focused modules.\n",
+    "symptoms": [
+      "Single file with 1000+ lines",
+      "Classes in same file reference each other",
+      "Hard to find things in the file",
+      "Multiple unrelated concerns in one module"
+    ],
+    "solution_description": "Split the large module into smaller, focused modules. Use a\npackage with __init__.py to maintain backward compatibility\nfor imports.\n",
+    "before_code": "# models.py (1500 lines, everything in one file)\nclass User:\n    def __init__(self):\n        self.profile = Profile(self)\n        self.orders = []\n    \n    def add_order(self, order: 'Order'):\n        self.orders.append(order)\n\nclass Profile:\n    def __init__(self, user: User):\n        self.user = user\n\nclass Order:\n    def __init__(self, user: User):\n        self.user = user\n\nclass OrderItem:\n    def __init__(self, order: Order):\n        self.order = order\n\n# ... hundreds more lines\n",
+    "after_code": "# models/ (package)\n# models/__init__.py (backward compatible imports)\nfrom .user import User\nfrom .profile import Profile\nfrom .order import Order, OrderItem\n\n__all__ = ['User', 'Profile', 'Order', 'OrderItem']\n\n# models/base.py (shared if needed)\nclass BaseModel:\n    pass\n\n# models/user.py\nfrom typing import TYPE_CHECKING, List\nfrom .base import BaseModel\n\nif TYPE_CHECKING:\n    from .profile import Profile\n    from .order import Order\n\nclass User(BaseModel):\n    profile: 'Profile'\n    orders: List['Order']\n    \n    def __init__(self):\n        self.orders = []\n    \n    def add_order(self, order: 'Order'):\n        self.orders.append(order)\n\n# models/profile.py\nfrom typing import TYPE_CHECKING\nfrom .base import BaseModel\n\nif TYPE_CHECKING:\n    from .user import User\n\nclass Profile(BaseModel):\n    def __init__(self, user: 'User'):\n        self.user = user\n\n# models/order.py\nfrom typing import TYPE_CHECKING\nfrom .base import BaseModel\n\nif TYPE_CHECKING:\n    from .user import User\n\nclass Order(BaseModel):\n    def __init__(self, user: 'User'):\n        self.user = user\n\nclass OrderItem(BaseModel):\n    def __init__(self, order: Order):\n        self.order = order\n",
+    "step_by_step": [
+      "Identify logical groupings in the large module",
+      "Create package directory with same name",
+      "Move groups to separate files",
+      "Use TYPE_CHECKING for cross-references",
+      "Create __init__.py with all exports",
+      "Test that existing imports still work",
+      "Update any broken imports"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "split module",
+      "extract module",
+      "package conversion",
+      "large file",
+      "code organization",
+      "file structure"
+    ],
+    "source_file": "knowledge_base/patterns/module_splitting.yaml"
+  },
+  {
+    "pattern_id": "protocol_interface",
+    "title": "Use Python Protocol for Type Decoupling",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "protocol",
+    "complexity": "medium",
+    "framework": "python3.8+",
+    "problem_description": "Module A needs to type-hint a class from Module B, causing an import.\nModule B also imports from Module A. The circular dependency exists\nonly for type checking purposes, not runtime behavior.\n",
+    "symptoms": [
+      "Import needed only for type hints",
+      "Using TYPE_CHECKING but want better solution",
+      "Want duck typing with type safety",
+      "Interfaces would help but Python lacks them"
+    ],
+    "solution_description": "Use Python's Protocol (PEP 544) to define a structural interface.\nThe protocol defines what methods/attributes are needed without\nimporting the actual implementation. This enables duck typing\nwith full type checker support.\n",
+    "before_code": "# repository.py\nfrom models import User  # Circular for type hint!\n\nclass UserRepository:\n    def get(self, id: int) -> User:\n        return self._db.query(User).get(id)\n\n# models.py\nfrom repository import UserRepository  # Circular!\n\nclass User:\n    def __init__(self, repo: UserRepository):\n        self.repo = repo\n",
+    "after_code": "# protocols.py (new shared module)\nfrom typing import Protocol\n\nclass UserLike(Protocol):\n    id: int\n    name: str\n\nclass RepositoryLike(Protocol):\n    def get(self, id: int) -> UserLike: ...\n    def save(self, entity: UserLike) -> None: ...\n\n# repository.py\nfrom protocols import UserLike, RepositoryLike\n\nclass UserRepository:  # Implicitly implements RepositoryLike\n    def get(self, id: int) -> UserLike:\n        return self._db.query(id)\n\n# models.py\nfrom protocols import RepositoryLike\n\nclass User:  # Implicitly implements UserLike\n    def __init__(self, repo: RepositoryLike):\n        self.repo = repo\n",
+    "step_by_step": [
+      "Identify types causing circular imports",
+      "Create a protocols.py module",
+      "Define Protocol classes with required methods/attributes",
+      "Replace concrete type imports with protocol imports",
+      "Remove circular dependencies",
+      "Verify type checker still catches errors"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "protocol",
+      "structural typing",
+      "duck typing",
+      "PEP 544",
+      "interface",
+      "type hints",
+      "typing module"
+    ],
+    "source_file": "knowledge_base/patterns/protocol_interface.yaml"
   },
   {
     "pattern_id": "lazy_import",
@@ -124,6 +963,423 @@
       "local import",
       "deferred import",
       "function-level import"
-    ]
+    ],
+    "source_file": "knowledge_base/patterns/lazy_import.yaml"
+  },
+  {
+    "pattern_id": "callback_injection",
+    "title": "Use Callback Functions Instead of Direct Import",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "callback",
+    "complexity": "low",
+    "framework": "generic",
+    "problem_description": "Module A imports a function from Module B, and Module B imports\nsomething from Module A. However, Module A only needs to call\na function from B, it doesn't need the actual implementation.\n",
+    "symptoms": [
+      "Module imports another just to call one function",
+      "The imported function could be passed as parameter",
+      "Loose coupling is desirable",
+      "Function signature is simple"
+    ],
+    "solution_description": "Instead of importing the function directly, accept it as a \ncallback parameter. This inverts the dependency - the caller\nprovides the implementation instead of importing it.\n",
+    "before_code": "# processor.py\nfrom validator import validate  # Circular!\n\ndef process(data):\n    if validate(data):\n        return transform(data)\n    return None\n\n# validator.py\nfrom processor import transform  # Circular!\n\ndef validate(data):\n    # Uses transform internally\n    return transform(data) is not None\n",
+    "after_code": "# processor.py (no import needed)\ndef process(data, validate_fn):\n    if validate_fn(data):\n        return transform(data)\n    return None\n\ndef transform(data):\n    return data.upper()\n\n# validator.py (no import needed)\ndef create_validator(transform_fn):\n    def validate(data):\n        return transform_fn(data) is not None\n    return validate\n\n# main.py (wire up at top level)\nfrom processor import process, transform\nfrom validator import create_validator\n\nvalidate = create_validator(transform)\nresult = process(data, validate)\n",
+    "step_by_step": [
+      "Identify functions that cause the circular import",
+      "Change the function signature to accept callbacks",
+      "Create factory functions if needed",
+      "Wire up dependencies at application entry point",
+      "Remove the circular imports"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "callback",
+      "function injection",
+      "higher-order function",
+      "dependency inversion",
+      "functional programming"
+    ],
+    "source_file": "knowledge_base/patterns/callback_injection.yaml"
+  },
+  {
+    "pattern_id": "circular_import_guard",
+    "title": "Use Import Guard to Handle Circular Imports",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "import_guard",
+    "complexity": "low",
+    "framework": "generic",
+    "problem_description": "Circular import causes ImportError or AttributeError at runtime.\nA quick fix is needed without major restructuring. The import\nguard pattern can prevent the error.\n",
+    "symptoms": [
+      "ImportError: cannot import name 'X'",
+      "AttributeError: module has no attribute",
+      "Import works in some orders but not others",
+      "Need quick fix for production issue"
+    ],
+    "solution_description": "Add a guard that checks if the module is already being imported\nand handles the circular case gracefully. This is a band-aid\nsolution but can prevent crashes.\n",
+    "before_code": "# a.py\nfrom b import B  # Fails when b imports a first\n\nclass A:\n    def get_b(self):\n        return B()\n\n# b.py\nfrom a import A  # Fails when a imports b first\n\nclass B:\n    def get_a(self):\n        return A()\n\n# Error depends on which module is imported first!\n# ImportError: cannot import name 'A' from partially initialized module\n",
+    "after_code": "# a.py\nimport sys\n\nclass A:\n    def get_b(self):\n        # Import inside method to avoid cycle\n        from b import B\n        return B()\n\n# Guard for module-level access if needed\ndef _get_B():\n    \"\"\"Lazy accessor to avoid import cycle.\"\"\"\n    from b import B\n    return B\n\n# b.py\nimport sys\n\nclass B:\n    def get_a(self):\n        from a import A\n        return A()\n\n# --- OR use try/except guard ---\n\n# a.py\ntry:\n    from b import B\n    _HAS_B = True\nexcept ImportError:\n    _HAS_B = False\n    B = None\n\nclass A:\n    def get_b(self):\n        if not _HAS_B:\n            from b import B\n        return B()\n",
+    "step_by_step": [
+      "Identify the failing import",
+      "Move import inside methods if possible",
+      "Use try/except as last resort",
+      "Add lazy accessor functions",
+      "Document why guard is needed",
+      "Plan proper fix for later"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "import guard",
+      "try except import",
+      "circular import error",
+      "ImportError",
+      "quick fix",
+      "workaround"
+    ],
+    "source_file": "knowledge_base/patterns/circular_import_guard.yaml"
+  },
+  {
+    "pattern_id": "registry_pattern",
+    "title": "Use Registry Pattern to Break Dependency",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "registry",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Multiple modules need to register themselves with a central\ncoordinator, but the coordinator also needs to know about the\nmodules. This creates a web of circular dependencies.\n",
+    "symptoms": [
+      "Modules register with a central manager",
+      "Manager needs to import all modules",
+      "Plugin or handler registration pattern",
+      "Circular imports during registration"
+    ],
+    "solution_description": "Create a registry module that modules register with using\ndecorators or registration functions. The registry doesn't\nimport the modules directly - modules import and register\nthemselves. This inverts the dependency direction.\n",
+    "before_code": "# handlers.py (central manager)\nfrom user_handler import UserHandler  # Circular!\nfrom order_handler import OrderHandler\nfrom payment_handler import PaymentHandler\n\nHANDLERS = {\n    'user': UserHandler,\n    'order': OrderHandler,\n    'payment': PaymentHandler,\n}\n\ndef get_handler(name):\n    return HANDLERS[name]()\n\n# user_handler.py\nfrom handlers import get_handler  # Circular!\n\nclass UserHandler:\n    def process(self, data):\n        order_handler = get_handler('order')\n        return order_handler.create(data)\n",
+    "after_code": "# registry.py (no imports from handlers)\n_registry = {}\n\ndef register(name):\n    \"\"\"Decorator to register a handler.\"\"\"\n    def decorator(cls):\n        _registry[name] = cls\n        return cls\n    return decorator\n\ndef get_handler(name):\n    return _registry[name]()\n\n# user_handler.py\nfrom registry import register, get_handler\n\n@register('user')  # Self-registration\nclass UserHandler:\n    def process(self, data):\n        order_handler = get_handler('order')\n        return order_handler.create(data)\n\n# order_handler.py\nfrom registry import register\n\n@register('order')  # Self-registration\nclass OrderHandler:\n    def create(self, data):\n        return {'order': data}\n\n# main.py (import handlers to trigger registration)\nimport user_handler\nimport order_handler\nimport payment_handler\n\nfrom registry import get_handler\nhandler = get_handler('user')\n",
+    "step_by_step": [
+      "Create a registry module with register decorator",
+      "Add get_handler or similar lookup function",
+      "Decorate classes that need registration",
+      "Import handler modules at application startup",
+      "Use registry for lookups instead of direct imports"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "registry",
+      "registration",
+      "decorator",
+      "plugin",
+      "handler",
+      "self-registration",
+      "auto-discovery"
+    ],
+    "source_file": "knowledge_base/patterns/registry_pattern.yaml"
+  },
+  {
+    "pattern_id": "facade_pattern",
+    "title": "Use Facade to Hide Complex Dependencies",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "facade",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Multiple modules have complex interdependencies that create\ncircular imports. External code needs to use these modules\nbut gets tangled in their internal complexity.\n",
+    "symptoms": [
+      "Complex web of internal imports",
+      "External code imports from multiple internal modules",
+      "Internal restructuring breaks external code",
+      "Hard to understand module relationships"
+    ],
+    "solution_description": "Create a facade module that provides a simplified interface\nto the complex subsystem. External code only imports from\nthe facade. Internal modules can have circular dependencies\nthat are hidden behind the facade.\n",
+    "before_code": "# External code has to know internal structure\nfrom subsystem.parser import Parser\nfrom subsystem.validator import Validator  \nfrom subsystem.transformer import Transformer\nfrom subsystem.output import OutputWriter\n\n# And these have circular deps among themselves!\ndef process(data):\n    p = Parser()\n    v = Validator(p)  # Validator needs Parser\n    t = Transformer(v)  # Transformer needs Validator\n    w = OutputWriter(t)  # Writer needs Transformer\n    return w.write(p.parse(data))\n",
+    "after_code": "# subsystem/facade.py (new)\nclass SubsystemFacade:\n    \"\"\"Simplified interface to the subsystem.\"\"\"\n    \n    def __init__(self):\n        # Lazy imports hide internal complexity\n        from .parser import Parser\n        from .validator import Validator\n        from .transformer import Transformer\n        from .output import OutputWriter\n        \n        self._parser = Parser()\n        self._validator = Validator(self._parser)\n        self._transformer = Transformer(self._validator)\n        self._writer = OutputWriter(self._transformer)\n    \n    def process(self, data):\n        \"\"\"Single method to do everything.\"\"\"\n        parsed = self._parser.parse(data)\n        validated = self._validator.validate(parsed)\n        transformed = self._transformer.transform(validated)\n        return self._writer.write(transformed)\n\n# External code (simple!)\nfrom subsystem.facade import SubsystemFacade\n\nfacade = SubsystemFacade()\nresult = facade.process(data)\n",
+    "step_by_step": [
+      "Identify the subsystem with complex dependencies",
+      "Create a facade class with high-level methods",
+      "Use lazy imports inside facade to avoid cycles",
+      "Expose only what external code needs",
+      "Update external code to use facade",
+      "Internal modules can remain unchanged"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "facade",
+      "simplified interface",
+      "subsystem",
+      "API design",
+      "encapsulation",
+      "information hiding"
+    ],
+    "source_file": "knowledge_base/patterns/facade_pattern.yaml"
+  },
+  {
+    "pattern_id": "dependency_container",
+    "title": "Use Dependency Injection Container",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "di_container",
+    "complexity": "high",
+    "framework": "generic",
+    "problem_description": "Application has many interdependent services that create\ncomplex circular import chains. Manual dependency injection\nbecomes unwieldy with many dependencies.\n",
+    "symptoms": [
+      "Many constructor parameters for dependencies",
+      "Complex initialization order",
+      "Circular dependencies between services",
+      "Hard to test with many mocks needed"
+    ],
+    "solution_description": "Use a dependency injection container that manages service\nlifecycle and resolves dependencies automatically. Services\ndeclare what they need, container provides it.\n",
+    "before_code": "# services have circular imports\n# user_service.py\nfrom order_service import OrderService  # Circular!\nfrom email_service import EmailService\n\nclass UserService:\n    def __init__(self):\n        self.orders = OrderService()\n        self.email = EmailService()\n\n# order_service.py\nfrom user_service import UserService  # Circular!\n\nclass OrderService:\n    def __init__(self):\n        self.users = UserService()\n",
+    "after_code": "# container.py\nfrom typing import Type, TypeVar, Callable, Dict, Any\n\nT = TypeVar('T')\n\nclass Container:\n    def __init__(self):\n        self._factories: Dict[Type, Callable] = {}\n        self._singletons: Dict[Type, Any] = {}\n    \n    def register(self, cls: Type[T], factory: Callable[['Container'], T], \n                 singleton: bool = True):\n        self._factories[cls] = (factory, singleton)\n    \n    def resolve(self, cls: Type[T]) -> T:\n        if cls in self._singletons:\n            return self._singletons[cls]\n        \n        factory, singleton = self._factories[cls]\n        instance = factory(self)\n        \n        if singleton:\n            self._singletons[cls] = instance\n        \n        return instance\n\n# services (no circular imports)\n# user_service.py\nclass UserService:\n    def __init__(self, orders, email):\n        self.orders = orders\n        self.email = email\n\n# order_service.py\nclass OrderService:\n    def __init__(self, users):\n        self.users = users\n\n# bootstrap.py\nfrom container import Container\nfrom user_service import UserService\nfrom order_service import OrderService\nfrom email_service import EmailService\n\ncontainer = Container()\n\n# Register with lazy resolution to break cycles\ncontainer.register(\n    EmailService,\n    lambda c: EmailService()\n)\n\ncontainer.register(\n    OrderService,\n    lambda c: OrderService(users=lambda: c.resolve(UserService))\n)\n\ncontainer.register(\n    UserService,\n    lambda c: UserService(\n        orders=c.resolve(OrderService),\n        email=c.resolve(EmailService)\n    )\n)\n\n# Usage\nuser_service = container.resolve(UserService)\n",
+    "step_by_step": [
+      "Create a Container class",
+      "Add register() and resolve() methods",
+      "Modify services to accept dependencies via constructor",
+      "Register all services with their factories",
+      "Use lambda for lazy resolution to break cycles",
+      "Resolve services from container when needed"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "dependency injection",
+      "IoC container",
+      "inversion of control",
+      "service container",
+      "dependency resolution",
+      "factory registration"
+    ],
+    "source_file": "knowledge_base/patterns/dependency_container.yaml"
+  },
+  {
+    "pattern_id": "dataclass_decoupling",
+    "title": "Use Dataclasses to Decouple Data from Behavior",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "dataclass",
+    "complexity": "medium",
+    "framework": "python3.7+",
+    "problem_description": "Classes mix data and behavior, requiring imports for both.\nData transfer objects (DTOs) could be simple dataclasses\nwithout behavioral dependencies.\n",
+    "symptoms": [
+      "Classes with mostly data attributes",
+      "Methods could be functions",
+      "Imports needed just for data structures",
+      "Heavy objects passed around for simple data"
+    ],
+    "solution_description": "Extract pure data into dataclasses (or NamedTuples). Keep\nbehavior in service classes that operate on the data. Data\nclasses have no dependencies.\n",
+    "before_code": "# user.py\nfrom database import Database  # Circular!\nfrom email_service import EmailService\n\nclass User:\n    def __init__(self, id, name, email):\n        self.id = id\n        self.name = name\n        self.email = email\n        self.db = Database()\n        self.email_svc = EmailService()\n    \n    def save(self):\n        self.db.save(self)\n    \n    def send_welcome(self):\n        self.email_svc.send(self.email, \"Welcome!\")\n\n# database.py\nfrom user import User  # Circular!\n\nclass Database:\n    def get_user(self, id) -> User:\n        data = self.query(id)\n        return User(**data)\n",
+    "after_code": "# models/user.py (pure data, no imports)\nfrom dataclasses import dataclass\nfrom typing import Optional\nfrom datetime import datetime\n\n@dataclass\nclass User:\n    id: int\n    name: str\n    email: str\n    created_at: Optional[datetime] = None\n\n@dataclass\nclass UserCreate:\n    \"\"\"DTO for creating a user.\"\"\"\n    name: str\n    email: str\n\n@dataclass\nclass UserUpdate:\n    \"\"\"DTO for updating a user.\"\"\"\n    name: Optional[str] = None\n    email: Optional[str] = None\n\n# services/user_service.py (behavior)\nfrom models.user import User, UserCreate\nfrom database import Database\nfrom email_service import EmailService\n\nclass UserService:\n    def __init__(self, db: Database, email: EmailService):\n        self.db = db\n        self.email = email\n    \n    def create(self, data: UserCreate) -> User:\n        user = self.db.create_user(data)\n        self.email.send(user.email, \"Welcome!\")\n        return user\n    \n    def get(self, id: int) -> User:\n        return self.db.get_user(id)\n\n# database.py (no user import needed, just dataclass)\nfrom models.user import User\n\nclass Database:\n    def get_user(self, id: int) -> User:\n        data = self.query(id)\n        return User(**data)\n",
+    "step_by_step": [
+      "Identify classes that are mostly data",
+      "Create dataclass for pure data",
+      "Create separate DTOs for create/update if needed",
+      "Move behavior to service classes",
+      "Update references to use dataclass",
+      "Services get dependencies via injection"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "dataclass",
+      "DTO",
+      "data transfer object",
+      "anemic model",
+      "value object",
+      "separation of concerns"
+    ],
+    "source_file": "knowledge_base/patterns/dataclass_decoupling.yaml"
+  },
+  {
+    "pattern_id": "composition_over_inheritance",
+    "title": "Use Composition Over Inheritance",
+    "anti_pattern": "tight_coupling",
+    "refactoring_strategy": "composition",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Classes use inheritance to share behavior, creating import\ndependencies on parent classes. Changes to parent affect all\nchildren. Inheritance hierarchies become complex.\n",
+    "symptoms": [
+      "Deep inheritance hierarchies",
+      "Multiple inheritance complications",
+      "Child classes import parent from different module",
+      "\"Diamond problem\" in inheritance",
+      "Fragile base class problem"
+    ],
+    "solution_description": "Replace inheritance with composition - classes contain instances\nof other classes rather than inheriting from them. This allows\nbehavior to be mixed and matched flexibly.\n",
+    "before_code": "# base.py\nfrom logger import Logger  # Circular!\nfrom validator import Validator\n\nclass BaseService:\n    def __init__(self):\n        self.logger = Logger()\n        self.validator = Validator()\n    \n    def log(self, msg):\n        self.logger.info(msg)\n    \n    def validate(self, data):\n        return self.validator.check(data)\n\n# user_service.py\nfrom base import BaseService  # Inherits all dependencies!\n\nclass UserService(BaseService):\n    def create(self, data):\n        self.validate(data)\n        user = User(**data)\n        self.log(f\"Created user {user.id}\")\n        return user\n",
+    "after_code": "# components.py (composable behaviors)\nclass LoggingMixin:\n    def __init__(self, logger):\n        self._logger = logger\n    \n    def log(self, msg):\n        self._logger.info(msg)\n\nclass ValidationMixin:\n    def __init__(self, validator):\n        self._validator = validator\n    \n    def validate(self, data):\n        return self._validator.check(data)\n\n# user_service.py (composition)\nclass UserService:\n    def __init__(self, logger, validator):\n        self.logger = logger\n        self.validator = validator\n    \n    def create(self, data):\n        self.validator.check(data)\n        user = User(**data)\n        self.logger.info(f\"Created user {user.id}\")\n        return user\n\n# --- OR use has-a relationships ---\n\n# user_service.py\nclass UserService:\n    def __init__(self, logger, validator, repository):\n        self._logger = logger        # Has-a logger\n        self._validator = validator  # Has-a validator\n        self._repo = repository      # Has-a repository\n    \n    def create(self, data):\n        if not self._validator.check(data):\n            raise ValueError(\"Invalid data\")\n        user = self._repo.save(User(**data))\n        self._logger.info(f\"Created user {user.id}\")\n        return user\n\n# main.py (wire up)\nlogger = Logger()\nvalidator = Validator()\nrepo = UserRepository()\nuser_service = UserService(logger, validator, repo)\n",
+    "step_by_step": [
+      "Identify behavior inherited from base class",
+      "Create components for each behavior",
+      "Add component instances as attributes",
+      "Delegate to components instead of inheriting",
+      "Inject components via constructor",
+      "Remove inheritance relationship"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "composition",
+      "has-a",
+      "delegation",
+      "favor composition",
+      "SOLID",
+      "flexible design"
+    ],
+    "source_file": "knowledge_base/patterns/composition_over_inheritance.yaml"
+  },
+  {
+    "pattern_id": "factory_pattern",
+    "title": "Use Factory to Break Creation Dependency",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "factory",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "Module A needs to create instances of classes from Module B,\nrequiring an import. Module B also needs something from A.\nThe dependency is specifically for object creation, not usage.\n",
+    "symptoms": [
+      "Import needed to instantiate a class",
+      "Constructor calls cause the dependency",
+      "Want to decouple creation from usage",
+      "Need flexibility in which class gets created"
+    ],
+    "solution_description": "Extract object creation into a factory module. The factory\nknows how to create objects, and other modules use the factory\ninstead of importing classes directly. This centralizes\ncreation logic and breaks circular dependencies.\n",
+    "before_code": "# service.py\nfrom models import User, Order  # Circular!\n\nclass OrderService:\n    def create_order(self, user_id):\n        user = User.get(user_id)  # Direct instantiation\n        order = Order(user)\n        return order\n\n# models.py\nfrom service import OrderService  # Circular!\n\nclass User:\n    def get_orders(self):\n        return OrderService().get_orders(self.id)\n",
+    "after_code": "# factory.py (new)\ndef create_user(user_id):\n    from models import User\n    return User.get(user_id)\n\ndef create_order(user):\n    from models import Order\n    return Order(user)\n\ndef create_order_service():\n    from service import OrderService\n    return OrderService()\n\n# service.py (no model imports)\nfrom factory import create_user, create_order\n\nclass OrderService:\n    def create_order(self, user_id):\n        user = create_user(user_id)\n        order = create_order(user)\n        return order\n\n# models.py (no service imports)\nfrom factory import create_order_service\n\nclass User:\n    def get_orders(self):\n        service = create_order_service()\n        return service.get_orders(self.id)\n",
+    "step_by_step": [
+      "Identify classes being instantiated across module boundaries",
+      "Create a factory module with creation functions",
+      "Use lazy imports inside factory functions",
+      "Replace direct instantiation with factory calls",
+      "Remove circular imports from original modules"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "factory",
+      "factory method",
+      "creation pattern",
+      "dependency inversion",
+      "instantiation",
+      "object creation"
+    ],
+    "source_file": "knowledge_base/patterns/factory_pattern.yaml"
+  },
+  {
+    "pattern_id": "init_file_cleanup",
+    "title": "Clean Up __init__.py to Prevent Cycles",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "init_cleanup",
+    "complexity": "low",
+    "framework": "generic",
+    "problem_description": "Package __init__.py imports everything for convenience, but\nthis causes all modules to load immediately, triggering\ncircular imports that wouldn't occur with direct imports.\n",
+    "symptoms": [
+      "Importing package causes many sub-imports",
+      "Circular imports only happen via __init__.py",
+      "Direct imports work fine",
+      "Slow package import time"
+    ],
+    "solution_description": "Reduce or remove imports from __init__.py. Users import\ndirectly from submodules. Use lazy loading or keep only\nessential public API in __init__.py.\n",
+    "before_code": "# mypackage/__init__.py (imports everything)\nfrom .models import User, Order, Product, Category\nfrom .services import UserService, OrderService, ProductService\nfrom .utils import helper, formatter, validator\nfrom .database import Database, Connection\nfrom .cache import Cache, RedisCache\n\n# This causes ALL modules to load when you do:\n# from mypackage import helper  # Loads everything!\n\n# If models imports services and services imports models,\n# you get circular import through __init__.py\n",
+    "after_code": "# Option 1: Empty __init__.py\n# mypackage/__init__.py\n\"\"\"MyPackage - import from submodules directly.\"\"\"\n\n# Usage:\n# from mypackage.models import User\n# from mypackage.utils import helper\n\n# ---\n\n# Option 2: Minimal public API\n# mypackage/__init__.py\n\"\"\"MyPackage - only essential public API.\"\"\"\n\n# Only expose what external users need\nfrom .models import User, Order\nfrom .services import UserService\n\n__all__ = ['User', 'Order', 'UserService']\n\n# Internal modules imported directly:\n# from mypackage.utils import helper\n\n# ---\n\n# Option 3: Lazy loading (Python 3.7+)\n# mypackage/__init__.py\n__all__ = ['User', 'Order', 'UserService', 'helper']\n\ndef __getattr__(name):\n    if name == 'User':\n        from .models import User\n        return User\n    if name == 'Order':\n        from .models import Order\n        return Order\n    if name == 'UserService':\n        from .services import UserService\n        return UserService\n    if name == 'helper':\n        from .utils import helper\n        return helper\n    raise AttributeError(f\"module {__name__!r} has no attribute {name!r}\")\n",
+    "step_by_step": [
+      "Identify what's in __init__.py",
+      "Determine what's truly public API",
+      "Remove internal/utility imports",
+      "Update code to import directly from submodules",
+      "Consider lazy loading for large packages",
+      "Document the import style"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "__init__.py",
+      "package init",
+      "import cleanup",
+      "lazy loading",
+      "public API",
+      "module organization"
+    ],
+    "source_file": "knowledge_base/patterns/init_file_cleanup.yaml"
+  },
+  {
+    "pattern_id": "weakref_cycle",
+    "title": "Use WeakRef to Break Reference Cycles",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "weakref",
+    "complexity": "low",
+    "framework": "generic",
+    "problem_description": "Two objects hold strong references to each other, preventing\ngarbage collection and creating logical circular dependencies.\nThis is a runtime reference cycle, not an import cycle.\n",
+    "symptoms": [
+      "Memory leaks from uncollected objects",
+      "Parent-child relationships with back-references",
+      "Observer pattern with circular references",
+      "Cache holding references to cached objects"
+    ],
+    "solution_description": "Use Python's weakref module to create weak references that\ndon't prevent garbage collection. The weak reference allows\naccess to the object but doesn't keep it alive.\n",
+    "before_code": "# Strong circular reference - memory leak!\nclass Parent:\n    def __init__(self):\n        self.children = []\n    \n    def add_child(self, child):\n        self.children.append(child)\n        child.parent = self  # Strong reference back\n\nclass Child:\n    def __init__(self):\n        self.parent = None  # Will be strong reference\n\n# Neither can be garbage collected!\np = Parent()\nc = Child()\np.add_child(c)\ndel p, c  # Memory leak - still referenced\n",
+    "after_code": "import weakref\n\nclass Parent:\n    def __init__(self):\n        self.children = []\n    \n    def add_child(self, child):\n        self.children.append(child)\n        child.parent = weakref.ref(self)  # Weak reference!\n\nclass Child:\n    def __init__(self):\n        self._parent_ref = None\n    \n    @property\n    def parent(self):\n        if self._parent_ref is not None:\n            return self._parent_ref()  # Call ref to get object\n        return None\n    \n    @parent.setter\n    def parent(self, value):\n        if value is not None:\n            self._parent_ref = weakref.ref(value)\n        else:\n            self._parent_ref = None\n\n# Now garbage collection works!\np = Parent()\nc = Child()\np.add_child(c)\ndel p  # Parent can be collected\nprint(c.parent)  # None - parent was collected\n",
+    "step_by_step": [
+      "Identify circular references between objects",
+      "Decide which direction should be weak",
+      "Replace strong reference with weakref.ref()",
+      "Add property to safely access weak reference",
+      "Handle case where referenced object is collected",
+      "Test garbage collection works correctly"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "weakref",
+      "weak reference",
+      "garbage collection",
+      "memory leak",
+      "circular reference",
+      "reference cycle"
+    ],
+    "source_file": "knowledge_base/patterns/weakref_cycle.yaml"
+  },
+  {
+    "pattern_id": "importlib_dynamic",
+    "title": "Use importlib for Dynamic Import",
+    "anti_pattern": "circular_dependency",
+    "refactoring_strategy": "dynamic_import",
+    "complexity": "medium",
+    "framework": "generic",
+    "problem_description": "A module needs to import another module dynamically based on\nconfiguration or runtime conditions. Using standard import\ncreates a circular dependency that could be avoided with\ndynamic imports.\n",
+    "symptoms": [
+      "Module determined at runtime",
+      "Plugin or extension system",
+      "Import based on configuration",
+      "Need to break hard dependency"
+    ],
+    "solution_description": "Use Python's importlib module to import modules dynamically\nat runtime instead of at module load time. This breaks the\nstatic dependency graph and allows circular references.\n",
+    "before_code": "# plugin_manager.py\nfrom plugins.auth import AuthPlugin  # Circular!\nfrom plugins.cache import CachePlugin\nfrom plugins.logging import LogPlugin\n\nclass PluginManager:\n    def __init__(self):\n        self.plugins = {\n            'auth': AuthPlugin(),\n            'cache': CachePlugin(),\n            'logging': LogPlugin(),\n        }\n\n# plugins/auth.py\nfrom plugin_manager import PluginManager  # Circular!\n\nclass AuthPlugin:\n    def get_manager(self):\n        return PluginManager()\n",
+    "after_code": "# plugin_manager.py\nimport importlib\n\nclass PluginManager:\n    PLUGINS = {\n        'auth': 'plugins.auth.AuthPlugin',\n        'cache': 'plugins.cache.CachePlugin',\n        'logging': 'plugins.logging.LogPlugin',\n    }\n    \n    def __init__(self):\n        self.plugins = {}\n    \n    def load_plugin(self, name):\n        if name not in self.plugins:\n            module_path, class_name = self.PLUGINS[name].rsplit('.', 1)\n            module = importlib.import_module(module_path)\n            plugin_class = getattr(module, class_name)\n            self.plugins[name] = plugin_class()\n        return self.plugins[name]\n    \n    def get_plugin(self, name):\n        return self.load_plugin(name)\n\n# plugins/auth.py (no circular import)\nclass AuthPlugin:\n    def get_manager(self):\n        # Dynamic import when needed\n        import importlib\n        manager_module = importlib.import_module('plugin_manager')\n        return manager_module.PluginManager()\n",
+    "step_by_step": [
+      "Identify imports that could be dynamic",
+      "Replace static imports with importlib.import_module()",
+      "Store module/class paths as strings",
+      "Load modules on first use (lazy loading)",
+      "Cache loaded modules/classes for performance",
+      "Add error handling for missing modules"
+    ],
+    "related_patterns": [],
+    "common_causes": [],
+    "pitfalls": [],
+    "keywords": [
+      "importlib",
+      "dynamic import",
+      "runtime import",
+      "plugin system",
+      "lazy loading",
+      "string import"
+    ],
+    "source_file": "knowledge_base/patterns/importlib_dynamic.yaml"
   }
 ]

@@ -1,11 +1,13 @@
 import streamlit as st
 import streamlit.components.v1 as components
+import base64
 import tempfile
 import shutil
 import os
 import sys
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse
 import zipfile
 import json
 import traceback
@@ -35,6 +37,23 @@ except ImportError as e:
     st.error(f"⚠️ Import error: {e}")
     st.info("Make sure you're running from the project root: `streamlit run src/web/app.py`")
     st.stop()
+
+# DepSight's own source, for links to the detector, scorer and patterns.
+# (st.session_state.github_url is the *analyzed* repo, used only for its files.)
+DEPSIGHT_REPO_URL = "https://github.com/Akshay171124/DepSight"
+
+def show_html_isolated(html: str, height: int) -> None:
+    """Embed generated HTML from a data: URL.
+
+    A data: iframe gets an opaque origin, so content built from the analyzed
+    repository (file names) cannot script the Streamlit page.
+    """
+    src = "data:text/html;base64," + base64.b64encode(html.encode("utf-8")).decode("ascii")
+    if hasattr(st, "iframe"):  # Streamlit 1.5x+; components.html is deprecated
+        st.iframe(src, height=height)
+    else:
+        components.iframe(src, height=height, scrolling=False)
+
 
 # Page config
 st.set_page_config(
@@ -110,54 +129,24 @@ with col2:
 with st.sidebar:
     st.header("⚙️ Configuration")
     
-    # LLM Settings
+    # LLM Settings (Ollama is the only backend)
     st.subheader("🤖 LLM Settings")
-    enable_llm = st.checkbox("Enable LLM Explanations", value=True)
-    
-    if enable_llm:
-        llm_provider = st.selectbox(
-            "Provider",
-            ["ollama", "openai", "claude"],
-            help="Select LLM provider (Ollama runs locally)"
-        )
-        
-        if llm_provider == "ollama":
-            llm_model = st.text_input("Model", value="codellama:13b")
-        elif llm_provider == "openai":
-            api_key = st.text_input("API Key", type="password")
-            llm_model = st.selectbox("Model", ["gpt-4", "gpt-3.5-turbo"])
-        
-        explanation_detail = st.slider(
-            "Explanation Detail Level",
-            min_value=1,
-            max_value=5,
-            value=3,
-            help="Higher = more detailed explanations"
-        )
+    st.session_state.llm_model = st.text_input(
+        "Ollama model",
+        value=os.getenv("OLLAMA_MODEL", "codellama:13b"),
+        help="Used by Fix Suggestions and the AI Assistant. "
+             "Re-initialize the AI Assistant after changing it."
+    )
     
     st.divider()
     
     # Analysis Settings
     st.subheader("🔍 Analysis Settings")
-    
-    min_cycle_size = st.number_input(
-        "Minimum Cycle Size",
-        min_value=2,
-        max_value=10,
-        value=2,
-        help="Ignore cycles smaller than this"
-    )
-    
-    include_tests = st.checkbox(
+    st.session_state.include_tests = st.checkbox(
         "Include Test Files",
         value=False,
-        help="Analyze test directories"
-    )
-    
-    include_external = st.checkbox(
-        "Track External Dependencies",
-        value=False,
-        help="Include third-party imports"
+        help="Include test files (test_*.py, *_test.py, conftest.py) and "
+             "tests/ or test/ directories. Applies to the next analysis."
     )
     
     st.divider()
@@ -178,7 +167,7 @@ with st.sidebar:
 # Sample repositories for quick testing
 SAMPLE_REPOS = {
     "Django (Complex)": "https://github.com/django/django",
-    "FastAPI (Medium)": "https://github.com/tiangolo/fastapi",
+    "FastAPI (Medium)": "https://github.com/fastapi/fastapi",
     "Flask (Simple)": "https://github.com/pallets/flask",
     "Requests (Clean)": "https://github.com/psf/requests",
 }
@@ -204,7 +193,10 @@ def analyze_directory(project_path: Path, progress_bar=None):
         # Step 1: Build dependency graph
         progress_bar.progress(20, text="Building dependency graph...")
         
-        builder = DependencyGraphBuilder(project_path)
+        builder = DependencyGraphBuilder(
+            project_path,
+            exclude_tests=not st.session_state.get('include_tests', False),
+        )
         graph = builder.build()  # build() returns the graph directly
         
         if graph.number_of_nodes() == 0:
@@ -254,7 +246,7 @@ def analyze_directory(project_path: Path, progress_bar=None):
             })
         
         # Sort by severity
-        scored_cycles.sort(key=lambda x: -x['severity'])
+        scored_cycles.sort(key=lambda x: x['priority_rank'])  # level, then score
         
         # Step 4: Generate explanations (if enabled and modules exist)
         # Comment out for now since we don't have these modules yet
@@ -272,7 +264,7 @@ def analyze_directory(project_path: Path, progress_bar=None):
         # Step 5: Store results
         progress_bar.progress(100, text="Analysis complete!")
         
-        critical_count = sum(1 for c in scored_cycles if c['severity'] >= 75)
+        critical_count = sum(1 for c in scored_cycles if c['severity_level'] == 'critical')
         affected_modules = set()
         for cycle in scored_cycles:
             affected_modules.update(cycle['modules'])
@@ -310,6 +302,19 @@ def analyze_directory(project_path: Path, progress_bar=None):
 
 def analyze_github_repo(repo_url: str, branch: str = "main", depth: int = 1):
     """Clone and analyze a GitHub repository"""
+    repo_url = repo_url.strip()
+    # https to known hosts only: refuses option-like input (--upload-pack=...),
+    # local paths and file:// (the server's own disk), and internal hosts (SSRF)
+    parsed = urlparse(repo_url)
+    allowed_hosts = {h.strip().lower() for h in
+                     os.getenv("CDD_GIT_HOSTS", "github.com,gitlab.com,bitbucket.org").split(",") if h.strip()}
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in allowed_hosts or parsed.port:
+        st.error(f"Enter an https:// URL on {', '.join(sorted(allowed_hosts))}, "
+                 "e.g. https://github.com/user/repo")
+        return
+    if branch.startswith("-"):
+        st.error(f"Invalid branch name: {branch}")
+        return
     progress = st.progress(0, text="Initializing...")
     
     try:
@@ -343,14 +348,19 @@ def analyze_github_repo(repo_url: str, branch: str = "main", depth: int = 1):
         progress.progress(20, text=f"Cloning repository from {repo_url}...")
         
         result = subprocess.run(
-            ["git", "clone", "--depth", str(depth), "--branch", branch, repo_url, str(repo_path)],
+            ["git",
+             "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+             "-c", "http.followRedirects=false",
+             "clone", "--depth", str(depth), "--branch", branch, "--", repo_url, str(repo_path)],
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},  # never wait for credentials
             capture_output=True,
             text=True,
             timeout=60
         )
         
         if result.returncode != 0:
-            st.error(f"Git clone failed: {result.stderr}")
+            last_line = (result.stderr.strip().splitlines() or ["unknown error"])[-1]
+            st.error(f"Git clone failed: {last_line[:300]}")
             return
         
         progress.progress(40, text="Repository cloned, starting analysis...")
@@ -422,50 +432,6 @@ def analyze_uploaded_file(uploaded_file):
         st.error(f"Error processing upload: {str(e)}")
     finally:
         progress.empty()
-
-# Define helper function before it's used
-def process_chat_message(user_input: str):
-    """Process a chat message and update the conversation."""
-    
-    # Add user message to history
-    st.session_state.chat_history.append({
-        'role': 'user',
-        'content': user_input
-    })
-    
-    # Get response from chat system
-    with st.spinner("Thinking..."):
-        try:
-            # Get response from CodebaseChat
-            response = st.session_state.chat_instance.ask_sync(user_input)
-            
-            # Add assistant message to history
-            assistant_message = {
-                'role': 'assistant',
-                'content': response
-            }
-            
-            # Check if response contains code blocks
-            if "```python" in response:
-                # Extract code blocks
-                import re
-                code_blocks = re.findall(r'```python\n(.*?)\n```', response, re.DOTALL)
-                if code_blocks:
-                    assistant_message['code'] = code_blocks[0]
-            
-            st.session_state.chat_history.append(assistant_message)
-            st.rerun()
-            
-        except Exception as e:
-            st.error(f"Error getting response: {type(e).__name__}: {e}")
-            st.info("Make sure Ollama is running: `ollama serve`")
-            
-            # Add error message to chat
-            st.session_state.chat_history.append({
-                'role': 'assistant',
-                'content': f"I encountered an error: {type(e).__name__}: {e}. Please make sure Ollama is running with `ollama serve` command."
-            })
-            st.rerun()
 
 # Main content tabs
 tab1, tab2, tab3, tab4, tab5 = st.tabs([
@@ -507,7 +473,7 @@ with tab1:
             
             # Store GitHub URL for clickable citations
             if repo_url:
-                st.session_state.github_url = repo_url.rstrip('.git')
+                st.session_state.github_url = repo_url.strip().removesuffix('.git')
         
         with col2:
             st.markdown("### Options")
@@ -532,16 +498,23 @@ with tab1:
                 analyze_uploaded_file(uploaded_file)
     
     elif input_method == "Local Directory":
+        # On a shared server, set CDD_LOCAL_ROOT so visitors can't browse the whole disk
+        local_root = os.getenv("CDD_LOCAL_ROOT")
+        if local_root:
+            st.caption(f"Directories under `{local_root}` only.")
         local_path = st.text_input(
             "Enter local directory path:",
             placeholder="/path/to/your/python/project"
         )
         
         if st.button("📂 Analyze Directory", type="primary", disabled=not local_path):
-            if os.path.exists(local_path):
-                analyze_directory(Path(local_path))
+            path = Path(local_path).expanduser().resolve()
+            if local_root and not path.is_relative_to(Path(local_root).resolve()):
+                st.error(f"Only directories under {local_root} can be analyzed on this server.")
+            elif path.is_dir():
+                analyze_directory(path)
             else:
-                st.error(f"Path does not exist: {local_path}")
+                st.error(f"Directory does not exist: {local_path}")
     
     else:  # Use Test Fixtures
         st.info("📁 Using test fixtures from `tests/fixtures/`")
@@ -556,235 +529,6 @@ with tab1:
                 analyze_directory(fixture_dir / selected_fixture)
         else:
             st.error("Test fixtures directory not found!")
-
-def analyze_github_repo(repo_url: str, branch: str = "main", depth: int = 1):
-    """Clone and analyze a GitHub repository"""
-    progress = st.progress(0, text="Initializing...")
-    
-    try:
-        # Use persistent session directory instead of TemporaryDirectory
-        session_id = st.session_state.get('session_id', id(st.session_state))
-        st.session_state.session_id = session_id
-        
-        # Create persistent directory for this session
-        persistent_dir = Path(tempfile.gettempdir()) / "cdd_sessions" / f"session_{session_id}"
-        persistent_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Use a unique directory name for each clone to avoid conflicts
-        import time
-        repo_name = f"repo_{int(time.time() * 1000)}"  # Use milliseconds for uniqueness
-        repo_path = persistent_dir / repo_name
-        
-        # Clean up old repo directories (keep only the most recent few)
-        repo_dirs = sorted(
-            [d for d in persistent_dir.iterdir() if d.is_dir() and d.name.startswith("repo")],
-            key=lambda x: x.stat().st_mtime,
-            reverse=True
-        )
-        # Keep only the 3 most recent, delete older ones
-        for old_repo in repo_dirs[3:]:
-            try:
-                shutil.rmtree(old_repo, ignore_errors=True)
-            except Exception:
-                pass  # Ignore cleanup errors
-        
-        # Clone repository
-        progress.progress(20, text=f"Cloning repository from {repo_url}...")
-        
-        result = subprocess.run(
-            ["git", "clone", "--depth", str(depth), "--branch", branch, repo_url, str(repo_path)],
-            capture_output=True,
-            text=True,
-            timeout=60
-        )
-        
-        if result.returncode != 0:
-            st.error(f"Git clone failed: {result.stderr}")
-            return
-        
-        progress.progress(40, text="Repository cloned, starting analysis...")
-        
-        # Analyze - this will store project_path in session state
-        st.session_state.current_project = repo_url.split('/')[-1]
-        analyze_directory(repo_path, progress_bar=progress)
-            
-    except subprocess.TimeoutExpired:
-        st.error("⏱️ Clone timeout. Try a smaller repository or increase timeout.")
-    except Exception as e:
-        st.error(f"Error: {str(e)}")
-    finally:
-        progress.empty()
-
-def analyze_uploaded_file(uploaded_file):
-    """Analyze uploaded file or archive"""
-    progress = st.progress(0, text="Processing upload...")
-    
-    try:
-        # Use persistent session directory instead of TemporaryDirectory
-        session_id = st.session_state.get('session_id', id(st.session_state))
-        st.session_state.session_id = session_id
-        
-        # Create persistent directory for this session
-        persistent_dir = Path(tempfile.gettempdir()) / "cdd_sessions" / f"session_{session_id}"
-        persistent_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Clean up old project directories in this session
-        for old_dir in persistent_dir.iterdir():
-            if old_dir.is_dir():
-                shutil.rmtree(old_dir, ignore_errors=True)
-        
-        tmppath = persistent_dir / "upload"
-        tmppath.mkdir(exist_ok=True)
-        
-        if uploaded_file.name.endswith('.zip'):
-            progress.progress(20, text="Extracting archive...")
-            
-            # Save and extract zip
-            zip_path = tmppath / uploaded_file.name
-            with open(zip_path, 'wb') as f:
-                f.write(uploaded_file.getbuffer())
-            
-            with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-                zip_ref.extractall(tmppath / "extracted")
-            
-            project_path = tmppath / "extracted"
-            
-            # Find Python files to determine root
-            py_files = list(project_path.rglob("*.py"))
-            if py_files:
-                # Find common root
-                common_parent = Path(os.path.commonpath([str(f.parent) for f in py_files]))
-                project_path = common_parent
-        else:
-            # Single Python file
-            progress.progress(20, text="Processing Python file...")
-            file_path = tmppath / uploaded_file.name
-            with open(file_path, 'wb') as f:
-                f.write(uploaded_file.getbuffer())
-            project_path = tmppath
-        
-        st.session_state.current_project = uploaded_file.name
-        progress.progress(40, text="Starting analysis...")
-        analyze_directory(project_path, progress_bar=progress)
-            
-    except Exception as e:
-        st.error(f"Error processing upload: {str(e)}")
-    finally:
-        progress.empty()
-
-def analyze_directory(project_path: Path, progress_bar=None):
-    """Main analysis function that calls your modules"""
-    
-    if not progress_bar:
-        progress_bar = st.progress(0)
-    
-    try:
-        # Step 1: Build dependency graph
-        progress_bar.progress(20, text="Building dependency graph...")
-        
-        builder = DependencyGraphBuilder(project_path)
-        graph = builder.build()  # build() returns the graph directly
-        
-        if graph.number_of_nodes() == 0:
-            st.warning("No Python files found or could not build dependency graph!")
-            return
-        
-        # Step 2: Detect cycles
-        progress_bar.progress(40, text="Detecting circular dependencies...")
-        
-        analyzer = CycleAnalyzer(graph)
-        cycles = analyzer.find_all_cycles()  # Returns list of CycleInfo objects
-        
-        if not cycles:
-            st.success("✅ No circular dependencies found! Your code is clean.")
-            st.session_state.analysis_results = {
-                'total_cycles': 0,
-                'files_analyzed': graph.number_of_nodes(),
-                'cycles': [],
-                'graph': graph
-            }
-            return
-        
-        # Step 3: Score severity
-        progress_bar.progress(60, text="Calculating severity scores...")
-        
-        scorer = SeverityScorer(graph)
-        severity_scores = scorer.score_all_cycles(cycles)  # Returns dict[cycle_id, SeverityScore]
-        
-        # Combine cycle info with severity scores
-        scored_cycles = []
-        for cycle in cycles:
-            severity_score = severity_scores[cycle.cycle_id]
-            scored_cycles.append({
-                'cycle_id': cycle.cycle_id,
-                'modules': cycle.files,
-                'chain': cycle.chain,
-                'severity': severity_score.numeric_score,
-                'severity_level': severity_score.overall.value,
-                'size': cycle.length,
-                'has_type_checking_only': cycle.has_type_checking_only,
-                'has_local_imports': cycle.has_local_imports,
-                'coupling_density': cycle.coupling_density,
-                'centrality_score': cycle.centrality_score,
-                'priority_rank': severity_score.priority_rank,
-                'estimated_effort': severity_score.estimated_effort,
-                'edge_details': cycle.edge_details
-            })
-        
-        # Sort by severity
-        scored_cycles.sort(key=lambda x: -x['severity'])
-        
-        # Step 4: Generate explanations (if enabled and modules exist)
-        # Comment out for now since we don't have these modules yet
-        # if st.session_state.get('enable_llm', True):
-        #     progress_bar.progress(85, text="Generating LLM explanations...")
-        #     try:
-        #         generator = ExplanationGenerator(llm_config={})
-        #         for cycle_data in scored_cycles[:5]:
-        #             explanation = generator.generate(cycle=cycle_data['modules'])
-        #             cycle_data['explanation'] = explanation.get('explanation', '')
-        #             cycle_data['suggestions'] = explanation.get('suggestions', [])
-        #     except Exception as e:
-        #         st.warning(f"Could not generate LLM explanations: {e}")
-        
-        # Step 5: Store results
-        progress_bar.progress(100, text="Analysis complete!")
-        
-        critical_count = sum(1 for c in scored_cycles if c['severity'] >= 75)
-        affected_modules = set()
-        for cycle in scored_cycles:
-            affected_modules.update(cycle['modules'])
-        
-        st.session_state.analysis_results = {
-            'total_cycles': len(cycles),
-            'files_analyzed': graph.number_of_nodes(),
-            'critical_issues': critical_count,
-            'modules_affected': len(affected_modules),
-            'cycles': scored_cycles,
-            'graph': graph,
-            'raw_cycles': cycles  # Store original CycleInfo objects
-        }
-        
-        st.session_state.graph_data = graph
-        
-        # Show summary
-        st.success(f"""
-        ✅ **Analysis Complete!**
-        - **Files analyzed:** {graph.number_of_nodes()}
-        - **Circular dependencies found:** {len(cycles)}
-        - **Critical issues:** {critical_count}
-        - **Affected modules:** {len(affected_modules)}
-        """)
-        
-        st.info("💡 Switch to the **Analysis** tab to see detailed results")
-        
-    except Exception as e:
-        st.error(f"Analysis failed: {str(e)}")
-        import traceback
-        st.code(traceback.format_exc())
-    finally:
-        if progress_bar:
-            progress_bar.empty()
 
 # Tab 2: Analysis Results
 with tab2:
@@ -833,7 +577,7 @@ with tab2:
             
             # Sort cycles
             if sort_by == "Severity":
-                filtered_cycles.sort(key=lambda x: x['severity'], reverse=True)
+                filtered_cycles.sort(key=lambda x: x['priority_rank'])  # level, then score
             elif sort_by == "Size":
                 filtered_cycles.sort(key=lambda x: x['size'], reverse=True)
             
@@ -842,40 +586,25 @@ with tab2:
             # Add methodology explanation with citations
             with st.expander("ℹ️ How are circular dependencies detected and scored?"):
                 st.markdown("### Detection Methodology")
-                if st.session_state.github_url:
-                    st.markdown(f"""
-                    **Algorithm:** [Tarjan's Strongly Connected Components (SCC)]({st.session_state.github_url}/blob/main/src/graph/analyzer.py)
-                    - Guarantees 100% cycle detection
-                    - Finds all circular dependencies in O(V+E) time
-                    - Implementation: `src/graph/analyzer.py`
-                    
-                    **Severity Scoring:** [Multi-factor Severity Calculator]({st.session_state.github_url}/blob/main/src/scoring/severity.py)
-                    - Cycle length (how many files involved)
-                    - Coupling density (how tightly connected)
-                    - Node importance (centrality metrics)
-                    - Implementation: `src/scoring/severity.py`
-                    
-                    **Pattern Matching:** [Refactoring Patterns]({st.session_state.github_url}/tree/main/knowledge_base/patterns)
-                    - 4 documented refactoring patterns
-                    - YAML-based pattern definitions
-                    - Location: `knowledge_base/patterns/`
-                    """)
-                else:
-                    st.markdown("""
-                    **Algorithm:** Tarjan's Strongly Connected Components (SCC)
-                    - Implementation: `src/graph/analyzer.py`
-                    
-                    **Severity Scoring:** Multi-factor Severity Calculator
-                    - Implementation: `src/scoring/severity.py`
-                    
-                    **Pattern Matching:** Refactoring Patterns
-                    - Location: `knowledge_base/patterns/`
-                    """)
-            
+                st.markdown(f"""
+                **Detection:** [Strongly connected components]({DEPSIGHT_REPO_URL}/blob/main/src/graph/analyzer.py) of the import graph (NetworkX)
+                - Each group of files that import each other is reported as one cycle, with one example import chain
+                - Only imports that resolve to files inside the project are graphed
+                - Implementation: `src/graph/analyzer.py`
+
+                **Severity:** [Level plus score]({DEPSIGHT_REPO_URL}/blob/main/src/scoring/severity.py)
+                - Level (Low/Medium/High/Critical) comes from cycle size, `TYPE_CHECKING`-only imports and mean betweenness centrality
+                - The 0-100 score (size, coupling density, centrality, import type) orders cycles within a level
+                - Implementation: `src/graph/analyzer.py`, `src/scoring/severity.py`
+
+                **Refactoring patterns:** [{len(list((Path(__file__).parent.parent.parent / "knowledge_base" / "patterns").glob("*.yaml")))} YAML patterns]({DEPSIGHT_REPO_URL}/tree/main/knowledge_base/patterns), retrieved by embedding similarity for explanations
+                - Location: `knowledge_base/patterns/`
+                """)
+
             # Display cycles
             for i, cycle in enumerate(filtered_cycles, 1):
                 severity = cycle['severity']  # 0-100 score from SeverityScorer
-                level = cycle['severity_level']  # scorer's level for that score
+                level = cycle['severity_level']  # analyzer's level (shared by CLI and UI)
                 
                 # Determine severity class
                 severity_class, emoji = {
@@ -898,14 +627,10 @@ with tab2:
                         problem_type = f"**Indirect Circular Dependency** (Chain of {cycle['size']} modules)"
                     
                     # Add citation to methodology
-                    if st.session_state.github_url:
-                        algo_url = f"{st.session_state.github_url}/blob/main/src/graph/analyzer.py"
-                        severity_url = f"{st.session_state.github_url}/blob/main/src/scoring/severity.py"
-                        st.markdown(f"{problem_type}")
-                        st.markdown(f"📚 Detected using [Tarjan's SCC Algorithm]({algo_url}) | Scored by [Severity Calculator]({severity_url})")
-                    else:
-                        st.markdown(f"{problem_type}")
-                        st.markdown(f"📚 Detection: `src/graph/analyzer.py` | Scoring: `src/scoring/severity.py`")
+                    algo_url = f"{DEPSIGHT_REPO_URL}/blob/main/src/graph/analyzer.py"
+                    severity_url = f"{DEPSIGHT_REPO_URL}/blob/main/src/scoring/severity.py"
+                    st.markdown(f"{problem_type}")
+                    st.markdown(f"📚 Detected by [cycle analysis]({algo_url}) | Scored by [severity scorer]({severity_url})")
                     
                     # Cycle path
                     st.markdown("**📦 Module Path:**")
@@ -1030,11 +755,8 @@ with tab2:
                             suggestion_lower = suggestion.lower()
                             for pattern_name, pattern_file in pattern_files.items():
                                 if pattern_name in suggestion_lower:
-                                    if st.session_state.github_url:
-                                        pattern_url = f"{st.session_state.github_url}/blob/main/knowledge_base/patterns/{pattern_file}"
-                                        st.markdown(f"   📚 [View {pattern_name.title()} Pattern]({pattern_url})")
-                                    else:
-                                        st.markdown(f"   📚 Pattern source: `knowledge_base/patterns/{pattern_file}`")
+                                    pattern_url = f"{DEPSIGHT_REPO_URL}/blob/main/knowledge_base/patterns/{pattern_file}"
+                                    st.markdown(f"   📚 [View {pattern_name.title()} Pattern]({pattern_url})")
                                     break
                     
                     # Show code context button
@@ -1288,39 +1010,22 @@ with tab3:
                             margin: 20px 0;">
                     <h3 style="color: white; margin: 0 0 10px 0;">🚀 Full Screen Visualization</h3>
                     <p style="color: white; margin: 0 0 15px 0;">
-                        Click the button below to open the interactive graph in a new browser tab for the best experience!
+                        Use the 📥 Download button above, then open the file in a browser tab for the full-screen graph.
                     </p>
                 """, unsafe_allow_html=True)
-                
-                # Create a temporary file that can be served
-                if st.session_state.get('viz_path'):
-                    # Show a button to open in new tab
-                    st.markdown(f"""
-                    <a href="file://{st.session_state.viz_path}" target="_blank" 
-                       style="background-color: white; 
-                              color: #667eea; 
-                              padding: 12px 24px; 
-                              text-decoration: none; 
-                              border-radius: 5px; 
-                              font-weight: bold;
-                              display: inline-block;
-                              cursor: pointer;">
-                        🌐 Open Full Screen Graph
-                    </a>
-                    """, unsafe_allow_html=True)
                 
                 st.markdown("</div>", unsafe_allow_html=True)
                 
                 # Also show embedded preview
                 st.markdown("**Preview (Embedded):**")
-                components.html(st.session_state.viz_html, height=600, scrolling=False)
+                show_html_isolated(st.session_state.viz_html, height=600)
                 
             else:
                 # Embedded mode with custom or default height
                 height_to_use = custom_height if display_mode == "Custom Height" else 800
                 
                 # Display the HTML visualization with better styling
-                components.html(st.session_state.viz_html, height=height_to_use, scrolling=False)
+                show_html_isolated(st.session_state.viz_html, height=height_to_use)
                 
                 # Add tips below
                 st.markdown("""
@@ -1417,57 +1122,66 @@ with tab4:
         
         st.info(strategy_info[fix_strategy[1]])
         
+        # Generated fixes are kept in session state: a Streamlit button is only
+        # True on the rerun right after its click, so the "Apply Fix" buttons
+        # must be drawn outside the "Generate" button's block to work.
         if st.button("🔧 Generate Automated Fix", type="primary"):
             with st.spinner("Generating fix..."):
                 try:
-                    # Get the original CycleInfo object
-                    if 'raw_cycles' in st.session_state.analysis_results:
-                        # Look up by cycle_id: 'cycles' is sorted by score, while
-                        # 'raw_cycles' keeps the analyzer's order.
-                        raw_cycle = next(
-                            c for c in st.session_state.analysis_results['raw_cycles']
-                            if c.cycle_id == selected_cycle['cycle_id']
-                        )
-                        
-                        # Initialize AutoFixer
-                        fixer = AutoFixer()
-                        
-                        # Generate fixes - use the actual project_path, not current_project name
-                        project_path_for_fixer = st.session_state.get('project_path', Path('.'))
-                        fixes = fixer.generate_fix_sync(
-                            cycle=raw_cycle,
-                            project_path=project_path_for_fixer,
-                            strategy=fix_strategy[1]
-                        )
-                        
-                        if fixes:
-                            st.success(f"Generated {len(fixes)} fix(es)!")
-                            
-                            for i, fix in enumerate(fixes, 1):
-                                with st.expander(f"Fix {i}: {fix.description}"):
-                                    st.markdown(f"**File:** `{fix.file_path}`")
-                                    st.markdown(f"**Strategy:** {fix.strategy.value}")
-                                    st.markdown("**Diff:**")
-                                    
-                                    # Show diff
-                                    diff = fixer._generate_diff(fix)
-                                    st.code(diff, language="diff")
-                                    
-                                    if st.button(f"Apply Fix {i}", key=f"apply_fix_{i}"):
-                                        result = fixer.apply_fixes([fix], dry_run=False)
-                                        if result['applied']:
-                                            st.success(f"Fix applied to {fix.file_path}")
-                                        else:
-                                            st.error("Failed to apply fix")
-                        else:
-                            st.warning("No fixes could be generated for this cycle")
-
-                        for reason in fixer.skipped:
-                            st.info(f"Skipped {reason}")
-
+                    # Look up by cycle_id: 'cycles' is sorted by score, while
+                    # 'raw_cycles' keeps the analyzer's order.
+                    raw_cycle = next(
+                        c for c in st.session_state.analysis_results['raw_cycles']
+                        if c.cycle_id == selected_cycle['cycle_id']
+                    )
+                    fixer = AutoFixer(model=st.session_state.get('llm_model'))
+                    fixes = fixer.generate_fix_sync(
+                        cycle=raw_cycle,
+                        project_path=st.session_state.get('project_path', Path('.')),
+                        strategy=fix_strategy[1]
+                    )
+                    st.session_state.generated_fixes = {
+                        'cycle_id': selected_cycle['cycle_id'],
+                        'fixes': fixes,
+                        'diffs': [fixer._generate_diff(f) for f in fixes],
+                        'skipped': list(fixer.skipped),
+                        'results': {},
+                    }
                 except Exception as e:
+                    st.session_state.generated_fixes = None
                     st.error(f"Error generating fix: {type(e).__name__}: {e}")
                     st.info("Make sure Ollama is running: `ollama serve`")
+        
+        generated = st.session_state.get('generated_fixes')
+        if generated and generated['cycle_id'] == selected_cycle['cycle_id']:
+            if generated['fixes']:
+                st.success(f"Generated {len(generated['fixes'])} fix(es). Review each diff before applying.")
+            else:
+                st.warning("No fixes could be generated for this cycle")
+            for reason in generated['skipped']:
+                st.info(f"Skipped {reason}")
+            
+            for i, (fix, diff) in enumerate(zip(generated['fixes'], generated['diffs']), 1):
+                with st.expander(f"Fix {i}: {fix.description}", expanded=True):
+                    st.markdown(f"**File:** `{fix.file_path}`")
+                    st.markdown(f"**Strategy:** {fix.strategy.value}")
+                    st.markdown("**Diff:**")
+                    st.code(diff, language="diff")
+                    
+                    result = generated['results'].get(i)
+                    if result is None:
+                        if st.button(f"Apply Fix {i}", key=f"apply_fix_{generated['cycle_id']}_{i}"):
+                            outcome = AutoFixer().apply_fixes([fix], dry_run=False)
+                            if outcome['applied']:
+                                generated['results'][i] = ('success', f"Fix applied to {fix.file_path}")
+                            else:
+                                error = outcome['errors'][0]['error'] if outcome['errors'] else "unknown error"
+                                generated['results'][i] = ('error', f"Fix not applied: {error}")
+                            st.rerun()
+                    elif result[0] == 'success':
+                        st.success(result[1])
+                    else:
+                        st.error(result[1])
 
 # Tab 5: AI Assistant
 with tab5:
@@ -1537,6 +1251,7 @@ with tab5:
                         existing_graph=existing_graph,
                         existing_cycles=existing_cycles,
                         max_files_to_chunk=20,  # Reduced for GCP speed (was 50)
+                        model=st.session_state.get('llm_model'),
                     )
                     
                     update_progress(4, 4, "Finalizing...")
@@ -1664,7 +1379,7 @@ with tab5:
                 if 'cycles' in st.session_state.analysis_results:
                     st.markdown("**Top Cycles:**")
                     for i, cycle in enumerate(st.session_state.analysis_results['cycles'][:3], 1):
-                        severity_emoji = "🔴" if cycle['severity'] > 75 else "🟠" if cycle['severity'] > 50 else "🟡"
+                        severity_emoji = {"critical": "🔴", "high": "🟠", "medium": "🟡"}.get(cycle['severity_level'], "🟢")
                         st.text(f"{severity_emoji} Cycle {i}: {cycle['size']} modules")
             
             # Suggested topics
