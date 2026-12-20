@@ -1,4 +1,9 @@
-"""Pick the RAG backend: RAG_BACKEND=numpy (default) or langchain."""
+"""Pick the RAG backend.
+
+RAG_BACKEND=numpy or langchain chooses one. Unset, it is langchain when a complete
+knowledge-base index exists (built by `python -m src.database.build_chroma_index`),
+and numpy otherwise.
+"""
 import os
 from pathlib import Path
 
@@ -6,13 +11,33 @@ from .base import Retriever
 
 BACKENDS = ("numpy", "langchain")
 PATTERNS_DIR = Path(__file__).parent.parent.parent / "knowledge_base" / "patterns"
+_fallback_noted = False  # print the numpy fallback line once per process
+
+
+def _langchain_index_status() -> tuple[bool, str]:
+    try:
+        from .langchain_kb import index_status
+        return index_status()
+    except ImportError:
+        return False, "langchain-chroma is not installed (pip install -r requirements.txt)"
 
 
 def resolve_backend(backend: str | None = None) -> str:
-    name = (backend or os.getenv("RAG_BACKEND") or "numpy").strip().lower()
-    if name not in BACKENDS:
-        raise ValueError(f"Unknown RAG backend {name!r}; use one of: {', '.join(BACKENDS)}")
-    return name
+    name = (backend or os.getenv("RAG_BACKEND") or "").strip().lower()
+    if name:
+        if name not in BACKENDS:
+            raise ValueError(f"Unknown RAG backend {name!r}; use one of: {', '.join(BACKENDS)}")
+        return name
+
+    usable, reason = _langchain_index_status()
+    if usable:
+        return "langchain"
+    global _fallback_noted
+    if not _fallback_noted:
+        _fallback_noted = True
+        print(f"[RAG] Using the numpy backend: {reason}. "
+              "For the langchain backend, run: python -m src.database.build_chroma_index")
+    return "numpy"
 
 
 def get_retriever(
@@ -22,6 +47,7 @@ def get_retriever(
 ) -> Retriever:
     """A retriever for chat, explain and the Streamlit app.
 
+    backend (or RAG_BACKEND) chooses; unset, see resolve_backend.
     numpy:     in-memory embeddings; the Django knowledge base comes from
                persistent_db/code_chunks.pkl (5,000 chunks embedded on first
                query unless code_embeddings.pkl exists).

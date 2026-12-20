@@ -1,6 +1,6 @@
 # DepSight
 
-DepSight finds circular imports in Python projects and helps you understand and fix them. It parses every `.py` file with Python's `ast` module, resolves each import to a file inside the project, builds a directed dependency graph with NetworkX, and reports each group of mutually dependent files (a strongly connected component) as one cycle, together with an example import chain and a severity score. You can use it from a command-line tool (`cdd`) or a Streamlit web app. Optional LLM features answer questions about the cycles and draft fixes. They run on a local [Ollama](https://ollama.com) model (the default) or on Claude through the Anthropic API, and their prompts are grounded by a small retrieval-augmented generation (RAG) pipeline that embeds your project's code and a library of 37 refactoring patterns. Retrieval runs in memory with NumPy (the default) or through LangChain with a persistent ChromaDB index.
+DepSight finds circular imports in Python projects and helps you understand and fix them. It parses every `.py` file with Python's `ast` module, resolves each import to a file inside the project, builds a directed dependency graph with NetworkX, and reports each group of mutually dependent files (a strongly connected component) as one cycle, together with an example import chain and a severity score. You can use it from a command-line tool (`cdd`) or a Streamlit web app. Optional LLM features answer questions about the cycles and draft fixes. They run on a local [Ollama](https://ollama.com) model (the default) or on Claude through the Anthropic API, and their prompts are grounded by a small retrieval-augmented generation (RAG) pipeline that embeds your project's code and a library of 37 refactoring patterns. Retrieval goes through LangChain with a persistent ChromaDB index once you have built one, and otherwise runs in memory with NumPy.
 
 > The package, Docker image and CLI still use the project's earlier name, **Circular Dependency Detective** (`cdd`).
 
@@ -108,12 +108,12 @@ Limits on `POST /analyze`:
   - *Refactoring patterns:* 37 YAML files in `knowledge_base/patterns/`, each with a problem description, symptoms, before/after code and steps.
   - *Optional Django corpus:* `persistent_db/code_chunks.pkl` holds 42,660 chunks from the Django repository, built by `python -m src.database.persistent_store`.
 - **Embedding model:** sentence-transformers `all-MiniLM-L6-v2`. It runs on CUDA if available, otherwise on the CPU.
-- **Retrieval backends** (`RAG_BACKEND`). Both implement the same `Retriever` interface (`src/rag/base.py`) used by chat, explain and the Streamlit citations, use the same embedding model, and merge project and knowledge-base results with the same code:
+- **Retrieval backends** (`RAG_BACKEND`). Unset, the backend is `langchain` when a complete index exists and `numpy` otherwise; `numpy` then prints one line saying how to build the index. Setting `RAG_BACKEND` to either name always wins. Both implement the same `Retriever` interface (`src/rag/base.py`) used by chat, explain and the Streamlit citations, use the same embedding model, and merge project and knowledge-base results with the same code:
 
   | Backend | Code | Project chunks and patterns | Django knowledge base |
   |---|---|---|---|
-  | `numpy` (default) | `src/rag/dual_kb.py` | embedded per run, kept in memory, ranked by cosine similarity with NumPy | loaded from `persistent_db/code_chunks.pkl` (pickle) on every run; embedded as described below |
-  | `langchain` | `src/rag/langchain_kb.py` | embedded per run into in-memory Chroma collections | a persistent Chroma collection (cosine), built once by `python -m src.database.build_chroma_index` into `persistent_db/chroma/` (or `RAG_CHROMA_DIR`). Later runs open it without re-embedding and without reading any pickle; each stored chunk carries its full chunk data as JSON. A missing, incomplete or wrong-model index is not used, with a message saying how to build it. |
+  | `numpy` | `src/rag/dual_kb.py` | embedded per run, kept in memory, ranked by cosine similarity with NumPy | loaded from `persistent_db/code_chunks.pkl` (pickle) on every run; embedded as described below |
+  | `langchain` | `src/rag/langchain_kb.py` | embedded per run into in-memory Chroma collections | a persistent Chroma collection (cosine), built once by `python -m src.database.build_chroma_index` into `persistent_db/chroma/` (or `RAG_CHROMA_DIR`). Later runs open it without re-embedding and without reading any pickle; each stored chunk carries its full chunk data as JSON. A missing, incomplete or wrong-model index is not used, with a message saying how to build it. HNSW `ef_search` is 500 (`RAG_HNSW_EF_SEARCH` overrides it), chosen by measuring recall against exact search; Chroma's default is 100. |
 
   The LangChain backend uses `langchain-chroma` and `langchain-huggingface` (`HuggingFaceEmbeddings`); Chroma telemetry is turned off.
 - **How retrieval is used:** for each chat question, the top 5 code chunks and top 2 patterns are inserted into the prompt sent to the LLM. `cdd explain` builds its query from the cycle (files, chain, severity) and inserts the top-scoring code chunks (twice as many as there are files in the cycle, at most 10) plus the top 3 patterns. The prompts ask the model to cite the patterns they rely on.
@@ -209,24 +209,31 @@ cdd explain test_circular_project --cycle-id 1
 
 For the Streamlit app, set the key (or sign in) in the shell that runs `streamlit`, with `LLM_PROVIDER=anthropic`, or with `CDD_WEB_PROVIDERS=ollama,anthropic` to choose in the sidebar. Without credentials the call fails with `Anthropic TypeError: "Could not resolve authentication method. …"`. This block has not been run against the real API: the Anthropic provider is tested only offline (fake clients, and the real SDK against a mock HTTP transport). [docs/provider-comparison.md](docs/provider-comparison.md) has a measured `cdd explain` run with Ollama and the command for adding the Anthropic run.
 
-### Retrieval backend (optional)
+### Retrieval index (recommended)
 
-The default `numpy` backend needs no setup. Optionally, embed the whole Django corpus once so every query searches all 42,660 chunks:
-
-```bash
-python -m src.database.precompute_embeddings    # writes persistent_db/code_embeddings.pkl
-```
-
-To use the LangChain + ChromaDB backend instead, build its index once, then select it:
+Build the LangChain + ChromaDB index once. From then on chat, `cdd explain` and the Streamlit app use it automatically:
 
 ```bash
 python -m src.database.build_chroma_index       # writes persistent_db/chroma/; re-running skips a complete index
-export RAG_BACKEND=langchain
-export RAG_CHROMA_DIR=/path/to/chroma           # optional; default persistent_db/chroma
-cdd explain test_circular_project --cycle-id 1
+cdd explain test_circular_project --cycle-id 1  # prints "Knowledge-base index: 42,660 chunks ... (ef_search 500, ...)"
 ```
 
-`--rebuild` deletes and rebuilds the index. Build times, disk sizes, query latency and how often the two backends return the same chunks are measured in [docs/rag-backend-comparison.md](docs/rag-backend-comparison.md).
+Without the index, retrieval uses the numpy backend and prints:
+
+```
+[RAG] Using the numpy backend: no knowledge-base index at …/persistent_db/chroma. For the langchain backend, run: python -m src.database.build_chroma_index
+```
+
+Optional settings:
+
+```bash
+export RAG_BACKEND=numpy                        # or langchain: choose explicitly instead of automatically
+export RAG_CHROMA_DIR=/path/to/chroma           # where the index lives; default persistent_db/chroma
+export RAG_HNSW_EF_SEARCH=200                   # HNSW candidate list size, default 500; no rebuild needed
+python -m src.database.precompute_embeddings    # numpy backend only: embed all 42,660 chunks into code_embeddings.pkl
+```
+
+`--rebuild` deletes and rebuilds the index. Build times, disk sizes, query latency, how often the two backends return the same chunks, and the `ef_search` tuning are measured in [docs/rag-backend-comparison.md](docs/rag-backend-comparison.md).
 
 ### Web UI
 
@@ -244,7 +251,7 @@ curl -F "file=@project.zip" http://localhost:8000/analyze
 ### Tests
 
 ```bash
-pytest                                   # 97 tests; no Ollama, API key, network or model download needed
+pytest                                   # 102 tests; no Ollama, API key, network or model download needed
 ```
 
 ## Deployment
@@ -328,10 +335,10 @@ This repository is a fork of [ritikmahy5/Code-Circular-Dependency-Detection](htt
 - Imports inside functions are flagged (`local`) but still count as runtime edges for severity.
 
 **LLM and RAG**
-- numpy backend (default): without `persistent_db/code_embeddings.pkl` (not committed), only 5,000 of the 42,660 Django chunks (an even spread) are searchable, and embedding them makes each process's first query take about 45–55 s on an Apple M3 CPU. With the file, a query over all 42,660 chunks took 0.4–0.5 s, because the stored vectors are converted to an array on every query ([measurements](docs/rag-backend-comparison.md)).
+- numpy backend (used when no index is built, or with `RAG_BACKEND=numpy`): without `persistent_db/code_embeddings.pkl` (not committed), only 5,000 of the 42,660 Django chunks (an even spread) are searchable, and embedding them makes each process's first query take about 45–55 s on an Apple M3 CPU. With the file, a query over all 42,660 chunks took 0.4–0.5 s, because the stored vectors are converted to an array on every query ([measurements](docs/rag-backend-comparison.md)).
 - numpy backend: `code_chunks.pkl` and `code_embeddings.pkl` are loaded with `pickle` on every run, so only use database files you trust. The langchain backend reads `code_chunks.pkl` only while building its index.
 - langchain backend: the index is not in the repository. Building it took 418 s on an Apple M3 CPU and uses 509 MB in `persistent_db/chroma/`. The Docker image includes it only if it was built before `docker build`, and nothing builds it on deployment.
-- langchain backend: Chroma's HNSW search is approximate. On 10 test queries its top 10 Django chunks included 91% of the exact top 10. The `max_chunks` sampling that `chat` asks for applies only to the numpy backend; the langchain backend always searches the whole index.
+- langchain backend: Chroma's HNSW search is approximate. On 10 test queries, its top 10 Django chunks included 96–97% of the exact top 10 at the default `ef_search` 500 (5 runs), against 86–91% at Chroma's default of 100. The `max_chunks` sampling that `chat` asks for applies only to the numpy backend; the langchain backend always searches the whole index.
 - On a machine with little free memory, a large model can be slower than the default 120 s `OLLAMA_TIMEOUT`; the error then shows as `Ollama ReadTimeout`. Raise the timeout or use a smaller model.
 - The Anthropic provider has not been called against the real API yet; it is covered by offline tests only.
 - With the Anthropic provider, the prompts, which include your project's source code and the retrieved Django chunks, are sent to Anthropic's API, and each call is billed to the account behind the key. Use Ollama for code that must stay on your machine.
