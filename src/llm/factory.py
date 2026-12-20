@@ -25,6 +25,26 @@ def resolve_provider(provider: str | None = None) -> str:
     return name
 
 
+def web_providers() -> list[str]:
+    """Providers the web UI may offer, default first.
+
+    CDD_WEB_PROVIDERS (comma-separated) is the operator's allowlist. Unset, the
+    UI offers only LLM_PROVIDER, so visitors of a deployed app can't switch it
+    to a provider that spends the server's API account.
+    """
+    default = resolve_provider()
+    raw = os.getenv("CDD_WEB_PROVIDERS", "")
+    names = [n.strip().lower() for n in raw.split(",") if n.strip()] or [default]
+    unknown = [n for n in names if n not in PROVIDERS]
+    if unknown:
+        raise ValueError(f"CDD_WEB_PROVIDERS has unknown providers: {', '.join(unknown)}")
+    names = list(dict.fromkeys(names))  # drop duplicates, keep order
+    if default in names:
+        names.remove(default)
+        names.insert(0, default)
+    return names
+
+
 def _number(var: str, default: str, kind=float, minimum: float = 0):
     raw = os.getenv(var, default)
     try:
