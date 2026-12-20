@@ -248,7 +248,7 @@ def run_single_benchmark(project_path: Path, verbose: bool = False):
         
         if verbose:
             print("   Indexing code chunks and patterns...")
-        rag = DualKnowledgeRAG(use_chroma=False)
+        rag = DualKnowledgeRAG()
         rag.index_code_chunks(chunk_stats['chunks'])
         rag.index_patterns(patterns)
         
