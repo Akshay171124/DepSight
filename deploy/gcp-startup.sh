@@ -1,52 +1,58 @@
 #!/bin/bash
-# GCP Startup Script for Circular Dependency Detective
-# This script runs when the GCP instance starts
+# GCP startup script for Circular Dependency Detective (Ubuntu 22.04 VM with a GPU).
+# Runs on every boot; safe to re-run: sudo google_metadata_script_runner startup
 
 set -e
 
+REPO_URL="https://github.com/Akshay171124/DepSight.git"
+APP_DIR="/opt/cdd"
+
 echo "Starting Circular Dependency Detective on GCP..."
 
-# Update system packages
 apt-get update -y
+apt-get install -y git curl
 
-# Install Docker if not already installed
+# Docker Engine with the compose plugin ("docker compose")
 if ! command -v docker &> /dev/null; then
     echo "Installing Docker..."
-    curl -fsSL https://get.docker.com -o get-docker.sh
-    sh get-docker.sh
-    rm get-docker.sh
+    curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
+    sh /tmp/get-docker.sh
+    rm /tmp/get-docker.sh
 fi
 
-# Install Docker Compose if not already installed
-if ! command -v docker-compose &> /dev/null; then
-    echo "Installing Docker Compose..."
-    curl -L "https://github.com/docker/compose/releases/latest/download/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
-    chmod +x /usr/local/bin/docker-compose
-fi
-
-# Navigate to application directory (adjust path as needed)
-cd /opt/cdd || cd /home/cdd || cd /app
-
-# Pull latest code if using git
-if [ -d .git ]; then
-    git pull || true
-fi
-
-# Start services with Docker Compose
-echo "Starting Docker containers..."
-docker-compose up -d
-
-# Wait for services to be healthy
-echo "Waiting for services to start..."
-sleep 30
-
-# Check if Streamlit is running
-if curl -f http://localhost:8501/_stcore/health; then
-    echo "✅ Streamlit is running on port 8501"
+# Get the code
+if [ ! -d "$APP_DIR/.git" ]; then
+    git clone "$REPO_URL" "$APP_DIR"
 else
-    echo "⚠️ Streamlit health check failed"
+    git -C "$APP_DIR" pull --ff-only || echo "git pull failed; using the existing checkout"
+fi
+cd "$APP_DIR"
+mkdir -p project_to_analyze output
+
+# docker-compose.yml reserves an NVIDIA GPU; without the NVIDIA container
+# runtime, compose fails with "could not select device driver nvidia".
+if ! docker info 2>/dev/null | grep -qi nvidia; then
+    echo "⚠️ NVIDIA container runtime not found; not starting the containers."
+    echo "   Install the NVIDIA driver and nvidia-container-toolkit (GCP_DEPLOYMENT.md, Step 3),"
+    echo "   then re-run: sudo google_metadata_script_runner startup"
+    exit 0
 fi
 
-echo "Deployment complete!"
-echo "Access the application at: http://$(curl -s ifconfig.me):8501"
+echo "Starting Docker containers..."
+docker compose up -d --build
 
+# The first start downloads the model into the ollama volume
+docker compose exec -T ollama ollama pull "${OLLAMA_MODEL:-codellama:13b}" || \
+    echo "⚠️ Model pull failed; retry: docker compose exec ollama ollama pull codellama:13b"
+
+echo "Waiting for Streamlit..."
+for _ in $(seq 1 30); do
+    if curl -fs http://localhost:8501/_stcore/health > /dev/null; then
+        echo "✅ Streamlit is running on port 8501"
+        break
+    fi
+    sleep 10
+done
+
+echo "Access the application at: http://$(curl -s -H 'Metadata-Flavor: Google' \
+  http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip):8501"
