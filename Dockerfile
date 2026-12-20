@@ -33,14 +33,7 @@ RUN python3.11 -m pip install --upgrade pip setuptools wheel
 RUN python3.11 -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu121 \
     torch torchvision torchaudio
 
-# Install faiss-gpu (try available versions, fallback handled in code)
-# Note: faiss-gpu may not have Python 3.11 wheels, so we'll try and handle gracefully
-RUN python3.11 -m pip install --no-cache-dir faiss-gpu==1.7.2 || \
-    python3.11 -m pip install --no-cache-dir faiss-gpu==1.7.1.post3 || \
-    (echo "⚠️ faiss-gpu not available for Python 3.11, will use CPU FAISS" && \
-     python3.11 -m pip install --no-cache-dir faiss-cpu>=1.7.4)
-
-# Install remaining requirements (excluding torch and faiss which are already installed)
+# Install remaining requirements (torch is already installed above)
 RUN grep -v "^torch" requirements.txt | grep -v "^faiss" | grep -v "^#" | grep -v "^$" > /tmp/requirements_filtered.txt && \
     python3.11 -m pip install --no-cache-dir -r /tmp/requirements_filtered.txt && \
     rm /tmp/requirements_filtered.txt
