@@ -10,6 +10,7 @@ setup(
         "typer[all]>=0.9.0",
         "rich>=13.0.0",
         "httpx>=0.24.0",
+        "anthropic>=2.23.0,<3",
         "pyyaml>=6.0",
         "pydantic>=2.0",
     ],

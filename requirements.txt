@@ -11,8 +11,9 @@ sentence-transformers>=2.2.0
 # torchvision>=0.15.0
 # torchaudio>=2.0.0
 
-# LLM (Ollama HTTP client)
+# LLM: Ollama over HTTP, Anthropic through its SDK (LLM_PROVIDER picks one)
 httpx>=0.24.0
+anthropic>=2.23.0,<3  # beta refusal fallbacks and output_config.effort
 
 # CLI
 typer[all]>=0.9.0

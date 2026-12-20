@@ -28,7 +28,8 @@ try:
     from src.scoring.severity import SeverityScorer
     from src.visualization.graph_viz import DependencyVisualizer
     from src.explainer.generator import CycleExplainer
-    from src.llm.factory import get_llm
+    from src.llm.factory import get_llm, default_model, web_providers
+    from src.llm.base import describe_error
     from src.knowledge.loader import PatternLoader
     from src.rag.dual_kb import DualKnowledgeRAG, RAGContext, create_rag_with_persistent_db
     from src.chat import CodebaseChat
@@ -125,18 +126,54 @@ with col2:
     if st.session_state.current_project:
         st.info(f"📁 Current: {st.session_state.current_project}")
 
+def llm_setup_hint() -> str:
+    """What to check when an LLM call fails, for the selected provider."""
+    if st.session_state.get('llm_provider') == 'anthropic':
+        return ("Check that `ANTHROPIC_API_KEY` is set in the environment that started "
+                "Streamlit, and that the model name is one your account can use.")
+    return "Make sure Ollama is running: `ollama serve`"
+
+
 # Sidebar Configuration
 with st.sidebar:
     st.header("⚙️ Configuration")
     
-    # LLM Settings (Ollama is the only backend)
+    # LLM Settings
     st.subheader("🤖 LLM Settings")
-    st.session_state.llm_model = st.text_input(
-        "Ollama model",
-        value=os.getenv("OLLAMA_MODEL", "codellama:13b"),
-        help="Used by Fix Suggestions and the AI Assistant. "
-             "Re-initialize the AI Assistant after changing it."
+    # The operator decides which providers visitors may use (CDD_WEB_PROVIDERS,
+    # default: only LLM_PROVIDER), so a deployed app can't be switched to a
+    # provider that spends the server's API account.
+    try:
+        _providers = web_providers()
+    except ValueError as e:
+        st.warning(f"{e}. Using ollama.")
+        _providers = ["ollama"]
+    st.session_state.llm_provider = st.selectbox(
+        "Provider",
+        _providers,
+        format_func=lambda p: {"ollama": "Ollama (local)", "anthropic": "Anthropic (Claude)"}[p],
+        disabled=len(_providers) == 1,
+        help="Set by the server: LLM_PROVIDER, and CDD_WEB_PROVIDERS to offer more than one.",
     )
+    _provider = st.session_state.llm_provider
+    if _provider == "anthropic":
+        # Fixed to the operator's ANTHROPIC_MODEL: a visitor can't pick a pricier model.
+        st.session_state.llm_model = default_model(_provider)
+        st.text_input("Model", value=st.session_state.llm_model, disabled=True,
+                      key="llm_model_anthropic_fixed",
+                      help="Set by ANTHROPIC_MODEL on the server.")
+    else:
+        # The Ollama model is editable. It's kept outside widget state, which
+        # Streamlit drops for a widget that isn't drawn on a rerun.
+        _models = st.session_state.setdefault('llm_models', {})
+        st.session_state.llm_model = st.text_input(
+            "Model",
+            value=_models.get(_provider, default_model(_provider)),
+            key=f"llm_model_{_provider}",
+            help="Default from OLLAMA_MODEL. Used by Fix Suggestions and the "
+                 "AI Assistant. Re-initialize the AI Assistant after changing it."
+        )
+        _models[_provider] = st.session_state.llm_model
     
     st.divider()
     
@@ -1134,7 +1171,10 @@ with tab4:
                         c for c in st.session_state.analysis_results['raw_cycles']
                         if c.cycle_id == selected_cycle['cycle_id']
                     )
-                    fixer = AutoFixer(model=st.session_state.get('llm_model'))
+                    fixer = AutoFixer(
+                        model=st.session_state.get('llm_model'),
+                        provider=st.session_state.get('llm_provider'),
+                    )
                     fixes = fixer.generate_fix_sync(
                         cycle=raw_cycle,
                         project_path=st.session_state.get('project_path', Path('.')),
@@ -1149,8 +1189,8 @@ with tab4:
                     }
                 except Exception as e:
                     st.session_state.generated_fixes = None
-                    st.error(f"Error generating fix: {type(e).__name__}: {e}")
-                    st.info("Make sure Ollama is running: `ollama serve`")
+                    st.error(f"Error generating fix: {describe_error(e)}")
+                    st.info(llm_setup_hint())
         
         generated = st.session_state.get('generated_fixes')
         if generated and generated['cycle_id'] == selected_cycle['cycle_id']:
@@ -1203,7 +1243,8 @@ with tab5:
             st.error(f"Previous initialization failed: {st.session_state.chat_init_error}")
             st.markdown("""
             **Possible solutions:**
-            1. Make sure Ollama is running: `ollama serve`
+            1. Check the LLM provider in the sidebar. Ollama must be running
+               (`ollama serve`); Anthropic needs `ANTHROPIC_API_KEY`
             2. Try restarting the Streamlit app
             3. Check if you have enough RAM (embedding model needs ~500MB)
             """)
@@ -1252,6 +1293,7 @@ with tab5:
                         existing_cycles=existing_cycles,
                         max_files_to_chunk=20,  # Reduced for GCP speed (was 50)
                         model=st.session_state.get('llm_model'),
+                        provider=st.session_state.get('llm_provider'),
                     )
                     
                     update_progress(4, 4, "Finalizing...")
@@ -1292,7 +1334,7 @@ with tab5:
             except Exception as e:
                 st.session_state.chat_history.append({
                     'role': 'assistant',
-                    'content': f"Sorry, an error occurred: {type(e).__name__}: {e}"
+                    'content': f"Sorry, an error occurred: {describe_error(e)}\n\n{llm_setup_hint()}"
                 })
         
         # Rerun to update the display
@@ -1306,7 +1348,8 @@ with tab5:
         1. Go to the **Input** tab
         2. Analyze a project (Local Directory or GitHub)
         3. Come back here after analysis completes
-        4. Make sure Ollama is running (`ollama serve`)
+        4. Make sure the LLM provider chosen in the sidebar is reachable
+           (Ollama running, or `ANTHROPIC_API_KEY` set for Anthropic)
         """)
     else:
         # Two-column layout

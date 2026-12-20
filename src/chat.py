@@ -10,6 +10,7 @@ from .graph.builder import DependencyGraphBuilder
 from .graph.analyzer import CycleAnalyzer, CycleInfo
 from .parser.chunker import StructureAwareChunker
 from .rag.dual_kb import DualKnowledgeRAG, RAGContext, create_rag_with_persistent_db
+from .llm.base import LLMError, describe_error
 from .llm.factory import get_llm
 from .knowledge.loader import PatternLoader
 
@@ -33,7 +34,8 @@ class CodebaseChat:
         existing_graph: Optional[nx.DiGraph] = None,
         existing_cycles: Optional[list] = None,
         max_files_to_chunk: int = 50,  # Limit for speed
-        model: Optional[str] = None,  # Ollama model; default from OLLAMA_MODEL
+        model: Optional[str] = None,  # default from OLLAMA_MODEL / ANTHROPIC_MODEL
+        provider: Optional[str] = None,  # 'ollama' or 'anthropic'; default from LLM_PROVIDER
     ):
         """
         Initialize CodebaseChat.
@@ -44,7 +46,8 @@ class CodebaseChat:
             existing_graph: Reuse graph from previous analysis (saves ~10s)
             existing_cycles: Reuse cycles from previous analysis
             max_files_to_chunk: Max files to chunk (0 = all, default 50 for speed)
-            model: Ollama model name; defaults to OLLAMA_MODEL
+            model: Model name; defaults to the provider's *_MODEL variable
+            provider: LLM provider; defaults to LLM_PROVIDER (ollama)
         """
         self.project_path = Path(project_path)
         self.console = Console()
@@ -87,7 +90,7 @@ class CodebaseChat:
         
         # Get LLM (lazy - just stores config)
         self.console.print("[dim]Connecting to LLM...[/dim]")
-        self.llm = get_llm(model=model)
+        self.llm = get_llm(model=model, provider=provider)
         
         # Show summary
         stats = self.rag.get_stats()
@@ -225,4 +228,6 @@ Question: {question}"""
             except KeyboardInterrupt:
                 break
             except Exception as e:
-                self.console.print(f"[red]Error: {type(e).__name__}: {e}[/red]")
+                self.console.print(f"[red]Error: {describe_error(e)}[/red]")
+                if isinstance(e, LLMError) and self.llm.setup_hint():
+                    self.console.print(f"[yellow]{self.llm.setup_hint()}[/yellow]")

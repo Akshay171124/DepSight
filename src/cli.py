@@ -145,6 +145,7 @@ def explain(
     from .knowledge.loader import PatternLoader
     from .rag.dual_kb import DualKnowledgeRAG
     from .llm.factory import get_llm
+    from .llm.base import describe_error
     from .explainer.generator import CycleExplainer
     
     # Build graph and find cycles
@@ -204,19 +205,32 @@ def explain(
         
         # Generate explanation
         task = progress.add_task("Generating explanation (this may take a while)...", total=None)
-        llm = get_llm()
+        try:
+            llm = get_llm()
+        except ValueError as e:  # bad LLM_PROVIDER or a non-numeric setting
+            progress.update(task, completed=True)
+            console.print(f"[red]Error: {e}[/red]")
+            raise typer.Exit(1)
         explainer = CycleExplainer(rag, llm)
-        
+
         try:
             explanation = explainer.explain_cycle_sync(cycle)
             progress.update(task, completed=True)
-            
+
             console.print("\n[bold]Explanation:[/bold]\n")
             rprint(explanation)
+            r = explainer.last_response
+            if r is not None:
+                console.print(
+                    f"\n[dim]{r.provider} · {r.model} · LLM call {r.latency_s:.1f} s · "
+                    f"{r.input_tokens:,} input / {r.output_tokens:,} output tokens"
+                    + (f" · stop: {r.stop_reason}" if r.stop_reason else "") + "[/dim]"
+                )
         except Exception as e:
             progress.update(task, completed=True)
-            console.print(f"[yellow]Warning: Could not generate LLM explanation: {type(e).__name__}: {e}[/yellow]")
-            console.print("[yellow]Make sure Ollama is running with: ollama serve[/yellow]")
+            console.print(f"[yellow]Warning: Could not generate LLM explanation: {describe_error(e)}[/yellow]")
+            if llm.setup_hint():
+                console.print(f"[yellow]{llm.setup_hint()}[/yellow]")
 
 
 @app.command()
