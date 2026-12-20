@@ -110,54 +110,24 @@ with col2:
 with st.sidebar:
     st.header("⚙️ Configuration")
     
-    # LLM Settings
+    # LLM Settings (Ollama is the only backend)
     st.subheader("🤖 LLM Settings")
-    enable_llm = st.checkbox("Enable LLM Explanations", value=True)
-    
-    if enable_llm:
-        llm_provider = st.selectbox(
-            "Provider",
-            ["ollama", "openai", "claude"],
-            help="Select LLM provider (Ollama runs locally)"
-        )
-        
-        if llm_provider == "ollama":
-            llm_model = st.text_input("Model", value="codellama:13b")
-        elif llm_provider == "openai":
-            api_key = st.text_input("API Key", type="password")
-            llm_model = st.selectbox("Model", ["gpt-4", "gpt-3.5-turbo"])
-        
-        explanation_detail = st.slider(
-            "Explanation Detail Level",
-            min_value=1,
-            max_value=5,
-            value=3,
-            help="Higher = more detailed explanations"
-        )
+    st.session_state.llm_model = st.text_input(
+        "Ollama model",
+        value=os.getenv("OLLAMA_MODEL", "codellama:13b"),
+        help="Used by Fix Suggestions and the AI Assistant. "
+             "Re-initialize the AI Assistant after changing it."
+    )
     
     st.divider()
     
     # Analysis Settings
     st.subheader("🔍 Analysis Settings")
-    
-    min_cycle_size = st.number_input(
-        "Minimum Cycle Size",
-        min_value=2,
-        max_value=10,
-        value=2,
-        help="Ignore cycles smaller than this"
-    )
-    
-    include_tests = st.checkbox(
+    st.session_state.include_tests = st.checkbox(
         "Include Test Files",
         value=False,
-        help="Analyze test directories"
-    )
-    
-    include_external = st.checkbox(
-        "Track External Dependencies",
-        value=False,
-        help="Include third-party imports"
+        help="Include test files (test_*.py, *_test.py, conftest.py) and "
+             "tests/ or test/ directories. Applies to the next analysis."
     )
     
     st.divider()
@@ -204,7 +174,10 @@ def analyze_directory(project_path: Path, progress_bar=None):
         # Step 1: Build dependency graph
         progress_bar.progress(20, text="Building dependency graph...")
         
-        builder = DependencyGraphBuilder(project_path)
+        builder = DependencyGraphBuilder(
+            project_path,
+            exclude_tests=not st.session_state.get('include_tests', False),
+        )
         graph = builder.build()  # build() returns the graph directly
         
         if graph.number_of_nodes() == 0:
@@ -682,7 +655,10 @@ def analyze_directory(project_path: Path, progress_bar=None):
         # Step 1: Build dependency graph
         progress_bar.progress(20, text="Building dependency graph...")
         
-        builder = DependencyGraphBuilder(project_path)
+        builder = DependencyGraphBuilder(
+            project_path,
+            exclude_tests=not st.session_state.get('include_tests', False),
+        )
         graph = builder.build()  # build() returns the graph directly
         
         if graph.number_of_nodes() == 0:
@@ -1417,57 +1393,66 @@ with tab4:
         
         st.info(strategy_info[fix_strategy[1]])
         
+        # Generated fixes are kept in session state: a Streamlit button is only
+        # True on the rerun right after its click, so the "Apply Fix" buttons
+        # must be drawn outside the "Generate" button's block to work.
         if st.button("🔧 Generate Automated Fix", type="primary"):
             with st.spinner("Generating fix..."):
                 try:
-                    # Get the original CycleInfo object
-                    if 'raw_cycles' in st.session_state.analysis_results:
-                        # Look up by cycle_id: 'cycles' is sorted by score, while
-                        # 'raw_cycles' keeps the analyzer's order.
-                        raw_cycle = next(
-                            c for c in st.session_state.analysis_results['raw_cycles']
-                            if c.cycle_id == selected_cycle['cycle_id']
-                        )
-                        
-                        # Initialize AutoFixer
-                        fixer = AutoFixer()
-                        
-                        # Generate fixes - use the actual project_path, not current_project name
-                        project_path_for_fixer = st.session_state.get('project_path', Path('.'))
-                        fixes = fixer.generate_fix_sync(
-                            cycle=raw_cycle,
-                            project_path=project_path_for_fixer,
-                            strategy=fix_strategy[1]
-                        )
-                        
-                        if fixes:
-                            st.success(f"Generated {len(fixes)} fix(es)!")
-                            
-                            for i, fix in enumerate(fixes, 1):
-                                with st.expander(f"Fix {i}: {fix.description}"):
-                                    st.markdown(f"**File:** `{fix.file_path}`")
-                                    st.markdown(f"**Strategy:** {fix.strategy.value}")
-                                    st.markdown("**Diff:**")
-                                    
-                                    # Show diff
-                                    diff = fixer._generate_diff(fix)
-                                    st.code(diff, language="diff")
-                                    
-                                    if st.button(f"Apply Fix {i}", key=f"apply_fix_{i}"):
-                                        result = fixer.apply_fixes([fix], dry_run=False)
-                                        if result['applied']:
-                                            st.success(f"Fix applied to {fix.file_path}")
-                                        else:
-                                            st.error("Failed to apply fix")
-                        else:
-                            st.warning("No fixes could be generated for this cycle")
-
-                        for reason in fixer.skipped:
-                            st.info(f"Skipped {reason}")
-
+                    # Look up by cycle_id: 'cycles' is sorted by score, while
+                    # 'raw_cycles' keeps the analyzer's order.
+                    raw_cycle = next(
+                        c for c in st.session_state.analysis_results['raw_cycles']
+                        if c.cycle_id == selected_cycle['cycle_id']
+                    )
+                    fixer = AutoFixer(model=st.session_state.get('llm_model'))
+                    fixes = fixer.generate_fix_sync(
+                        cycle=raw_cycle,
+                        project_path=st.session_state.get('project_path', Path('.')),
+                        strategy=fix_strategy[1]
+                    )
+                    st.session_state.generated_fixes = {
+                        'cycle_id': selected_cycle['cycle_id'],
+                        'fixes': fixes,
+                        'diffs': [fixer._generate_diff(f) for f in fixes],
+                        'skipped': list(fixer.skipped),
+                        'results': {},
+                    }
                 except Exception as e:
+                    st.session_state.generated_fixes = None
                     st.error(f"Error generating fix: {type(e).__name__}: {e}")
                     st.info("Make sure Ollama is running: `ollama serve`")
+        
+        generated = st.session_state.get('generated_fixes')
+        if generated and generated['cycle_id'] == selected_cycle['cycle_id']:
+            if generated['fixes']:
+                st.success(f"Generated {len(generated['fixes'])} fix(es). Review each diff before applying.")
+            else:
+                st.warning("No fixes could be generated for this cycle")
+            for reason in generated['skipped']:
+                st.info(f"Skipped {reason}")
+            
+            for i, (fix, diff) in enumerate(zip(generated['fixes'], generated['diffs']), 1):
+                with st.expander(f"Fix {i}: {fix.description}", expanded=True):
+                    st.markdown(f"**File:** `{fix.file_path}`")
+                    st.markdown(f"**Strategy:** {fix.strategy.value}")
+                    st.markdown("**Diff:**")
+                    st.code(diff, language="diff")
+                    
+                    result = generated['results'].get(i)
+                    if result is None:
+                        if st.button(f"Apply Fix {i}", key=f"apply_fix_{generated['cycle_id']}_{i}"):
+                            outcome = AutoFixer().apply_fixes([fix], dry_run=False)
+                            if outcome['applied']:
+                                generated['results'][i] = ('success', f"Fix applied to {fix.file_path}")
+                            else:
+                                error = outcome['errors'][0]['error'] if outcome['errors'] else "unknown error"
+                                generated['results'][i] = ('error', f"Fix not applied: {error}")
+                            st.rerun()
+                    elif result[0] == 'success':
+                        st.success(result[1])
+                    else:
+                        st.error(result[1])
 
 # Tab 5: AI Assistant
 with tab5:
@@ -1537,6 +1522,7 @@ with tab5:
                         existing_graph=existing_graph,
                         existing_cycles=existing_cycles,
                         max_files_to_chunk=20,  # Reduced for GCP speed (was 50)
+                        model=st.session_state.get('llm_model'),
                     )
                     
                     update_progress(4, 4, "Finalizing...")
