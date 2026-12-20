@@ -11,11 +11,14 @@ from pathlib import Path, PurePosixPath
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse
 
-from ..report import analyze_project as run_analysis, build_report
+from ..report import ProjectTooLarge, analyze_project as run_analysis, build_report
 
-MAX_UPLOAD_BYTES = 50 * 1024 * 1024         # compressed .zip
-MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024  # .py files once extracted
-MAX_FILES = 20_000
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024           # compressed .zip
+MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 2**20   # plus multipart framing; enforced while
+                                               # the body streams in, before it is spooled to disk
+MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024    # .py files once extracted
+MAX_FILES = 5_000      # exact betweenness on 5k files takes ~20 s
+MAX_IMPORTS = 25_000
 
 app = FastAPI(title="Circular Dependency Detective")
 
@@ -72,7 +75,7 @@ def _project_root(extracted: Path) -> Path:
     return extracted
 
 
-@app.post("/analyze")
+@app.post("/analyze", max_body_size=MAX_REQUEST_BYTES)
 def analyze(file: UploadFile = File(...), exclude_tests: bool = False):
     """Analyze a zipped Python project; returns the same JSON as `cdd analyze -o`.
 
@@ -88,7 +91,11 @@ def analyze(file: UploadFile = File(...), exclude_tests: bool = False):
         if _extract_python_files(archive, extracted) == 0:
             raise HTTPException(400, "Archive contains no .py files")
 
-        result = run_analysis(_project_root(extracted), exclude_tests=exclude_tests)
+        try:
+            result = run_analysis(_project_root(extracted), exclude_tests=exclude_tests,
+                                  max_imports=MAX_IMPORTS)
+        except ProjectTooLarge as e:
+            raise HTTPException(413, str(e))
         return build_report(result, project_label=file.filename or "upload.zip")
 
 

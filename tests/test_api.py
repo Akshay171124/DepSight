@@ -80,3 +80,35 @@ def test_exclude_tests_param():
     with_tests = post_zip(data).json()["total_files"]
     without = post_zip(data, exclude_tests=True).json()["total_files"]
     assert without < with_tests
+
+
+def test_rejects_request_body_over_limit():
+    import src.web.app as api
+    resp = post_zip(b"x" * (api.MAX_REQUEST_BYTES + 1))
+    assert resp.status_code == 413
+
+
+def test_rejects_too_many_imports(monkeypatch):
+    import src.web.app as api
+    monkeypatch.setattr(api, "MAX_IMPORTS", 1)
+    resp = post_zip(zip_dir(FIXTURES / "simple_cycle"))
+    assert resp.status_code == 413
+    assert "imports" in resp.json()["detail"]
+
+
+def test_rejects_chunked_body_over_limit():
+    """No Content-Length (chunked transfer): the limit still applies while streaming."""
+    import src.web.app as api
+
+    def body():
+        yield b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"p.zip\"\r\n\r\n"
+        chunk = b"x" * 2**20
+        for _ in range(api.MAX_REQUEST_BYTES // len(chunk) + 2):
+            yield chunk
+        yield b"\r\n--b--\r\n"
+
+    resp = client.post("/analyze", content=body(),
+                       headers={"content-type": "multipart/form-data; boundary=b"})
+    assert "content-length" not in resp.request.headers
+    assert resp.status_code == 413
+    assert resp.json()["detail"] == "Content Too Large"  # framework limit, not the endpoint's check
