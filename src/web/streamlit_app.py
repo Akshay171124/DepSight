@@ -457,13 +457,13 @@ def process_chat_message(user_input: str):
             st.rerun()
             
         except Exception as e:
-            st.error(f"Error getting response: {e}")
+            st.error(f"Error getting response: {type(e).__name__}: {e}")
             st.info("Make sure Ollama is running: `ollama serve`")
             
             # Add error message to chat
             st.session_state.chat_history.append({
                 'role': 'assistant',
-                'content': f"I encountered an error: {str(e)}. Please make sure Ollama is running with `ollama serve` command."
+                'content': f"I encountered an error: {type(e).__name__}: {e}. Please make sure Ollama is running with `ollama serve` command."
             })
             st.rerun()
 
@@ -805,8 +805,10 @@ with tab2:
                 severity_filter = st.slider(
                     "Minimum Severity",
                     min_value=0,
-                    max_value=10,
-                    value=5
+                    max_value=100,
+                    value=0,
+                    step=5,
+                    help="Severity score from 0 to 100"
                 )
             
             with col2:
@@ -872,24 +874,18 @@ with tab2:
             
             # Display cycles
             for i, cycle in enumerate(filtered_cycles, 1):
-                severity = cycle['severity']
+                severity = cycle['severity']  # 0-100 score from SeverityScorer
+                level = cycle['severity_level']  # scorer's level for that score
                 
                 # Determine severity class
-                if severity >= 8:
-                    severity_class = "severity-critical"
-                    emoji = "🔴"
-                elif severity >= 6:
-                    severity_class = "severity-high"
-                    emoji = "🟠"
-                elif severity >= 4:
-                    severity_class = "severity-medium"
-                    emoji = "🟡"
-                else:
-                    severity_class = "severity-low"
-                    emoji = "🟢"
+                severity_class, emoji = {
+                    "critical": ("severity-critical", "🔴"),
+                    "high": ("severity-high", "🟠"),
+                    "medium": ("severity-medium", "🟡"),
+                }.get(level, ("severity-low", "🟢"))
                 
                 with st.expander(
-                    f"{emoji} **Cycle {i}** | Severity: {severity}/10 | Size: {cycle['size']} modules",
+                    f"{emoji} **Cycle {i}** | Severity: {severity:.1f}/100 | Size: {cycle['size']} modules",
                     expanded=(i <= 3)  # Expand first 3
                 ):
                     # Problem Type with Citation
@@ -923,9 +919,9 @@ with tab2:
                     with col2:
                         st.metric("Modules", cycle['size'])
                     with col3:
-                        st.metric("Complexity", "High" if severity >= 7 else "Medium" if severity >= 4 else "Low")
+                        st.metric("Complexity", "High" if severity >= 70 else "Medium" if severity >= 40 else "Low")
                     with col4:
-                        st.metric("Priority", "Critical" if severity >= 8 else "High" if severity >= 6 else "Normal")
+                        st.metric("Priority", {"critical": "Critical", "high": "High"}.get(level, "Normal"))
 
                     # "View Code Context" button to toggle visibility
                     if st.button("View Code Context", key=f"view_code_{i}"):
@@ -1426,7 +1422,12 @@ with tab4:
                 try:
                     # Get the original CycleInfo object
                     if 'raw_cycles' in st.session_state.analysis_results:
-                        raw_cycle = st.session_state.analysis_results['raw_cycles'][selected_cycle_idx]
+                        # Look up by cycle_id: 'cycles' is sorted by score, while
+                        # 'raw_cycles' keeps the analyzer's order.
+                        raw_cycle = next(
+                            c for c in st.session_state.analysis_results['raw_cycles']
+                            if c.cycle_id == selected_cycle['cycle_id']
+                        )
                         
                         # Initialize AutoFixer
                         fixer = AutoFixer()
@@ -1460,9 +1461,12 @@ with tab4:
                                             st.error("Failed to apply fix")
                         else:
                             st.warning("No fixes could be generated for this cycle")
-                            
+
+                        for reason in fixer.skipped:
+                            st.info(f"Skipped {reason}")
+
                 except Exception as e:
-                    st.error(f"Error generating fix: {str(e)}")
+                    st.error(f"Error generating fix: {type(e).__name__}: {e}")
                     st.info("Make sure Ollama is running: `ollama serve`")
 
 # Tab 5: AI Assistant
@@ -1573,7 +1577,7 @@ with tab5:
             except Exception as e:
                 st.session_state.chat_history.append({
                     'role': 'assistant',
-                    'content': f"Sorry, an error occurred: {e}"
+                    'content': f"Sorry, an error occurred: {type(e).__name__}: {e}"
                 })
         
         # Rerun to update the display

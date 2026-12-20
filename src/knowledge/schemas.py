@@ -26,6 +26,45 @@ class RefactoringStrategy(Enum):
     EVENT_DRIVEN = "event_driven"
     MERGE_MODULES = "merge_modules"
 
+    # Import-level techniques
+    CONDITIONAL_IMPORT = "conditional_import"
+    DYNAMIC_IMPORT = "dynamic_import"
+    FORWARD_DECLARATION = "forward_declaration"
+    IMPORT_GUARD = "import_guard"
+    IMPORT_REORGANIZATION = "import_reorganization"
+    INIT_CLEANUP = "init_cleanup"
+    MODULE_GETATTR = "module_getattr"
+    STRING_ANNOTATION = "string_annotation"
+
+    # Module and package structure
+    RESTRUCTURE = "restructure"
+    SPLIT_MODULE = "split_module"
+
+    # Type and class design
+    ABSTRACT_BASE_CLASS = "abstract_base_class"
+    COMPOSITION = "composition"
+    DATACLASS = "dataclass"
+    MIXIN = "mixin"
+    PROTOCOL = "protocol"
+
+    # Design patterns
+    ADAPTER = "adapter"
+    CALLBACK = "callback"
+    COMMAND = "command"
+    DI_CONTAINER = "di_container"
+    FACADE = "facade"
+    FACTORY = "factory"
+    LAZY_SINGLETON = "lazy_singleton"
+    OBSERVER = "observer"
+    PROXY = "proxy"
+    REGISTRY = "registry"
+    REPOSITORY = "repository"
+    SERVICE_LOCATOR = "service_locator"
+    STRATEGY = "strategy"
+
+    # Runtime references
+    WEAKREF = "weakref"
+
 
 class Complexity(Enum):
     """Complexity levels for refactoring."""
@@ -41,6 +80,9 @@ class Framework(Enum):
     FASTAPI = "fastapi"
     FLASK = "flask"
     PYTORCH = "pytorch"
+    # Language-feature patterns that need a minimum Python version
+    PYTHON_3_7 = "python3.7+"
+    PYTHON_3_8 = "python3.8+"
 
 
 @dataclass

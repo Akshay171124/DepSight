@@ -79,3 +79,16 @@ class TestCycleAnalyzer:
         
         # 2-file cycle should be LOW, 3-file should be MEDIUM or higher
         assert cycles1[0].severity in [SeverityLevel.LOW, SeverityLevel.MEDIUM]
+
+
+def test_cycles_sorted_most_severe_first():
+    """find_all_cycles returns the most severe cycle first."""
+    import networkx as nx
+    graph = nx.DiGraph()
+    graph.add_edges_from([("a", "b"), ("b", "a")])  # 2-file cycle: low
+    graph.add_edges_from([("p", "q"), ("q", "r"), ("r", "s"), ("s", "t"), ("t", "p")])  # 5-file: critical
+    graph.add_nodes_from(f"x{i}" for i in range(40))  # keep centrality low
+
+    cycles = CycleAnalyzer(graph).find_all_cycles()
+
+    assert [c.severity for c in cycles] == [SeverityLevel.CRITICAL, SeverityLevel.LOW]

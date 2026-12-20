@@ -236,7 +236,7 @@ def explain(
             rprint(explanation)
         except Exception as e:
             progress.update(task, completed=True)
-            console.print(f"[yellow]Warning: Could not generate LLM explanation: {e}[/yellow]")
+            console.print(f"[yellow]Warning: Could not generate LLM explanation: {type(e).__name__}: {e}[/yellow]")
             console.print("[yellow]Make sure Ollama is running with: ollama serve[/yellow]")
 
 
