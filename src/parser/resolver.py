@@ -18,7 +18,25 @@ class ModuleResolver:
     
     def __init__(self, project_root: Path):
         self.project_root = project_root.resolve()
+        self.search_roots = self._find_search_roots()
         self._module_cache: dict[str, ResolvedImport] = {}
+
+    def _find_search_roots(self) -> list[Path]:
+        """Directories absolute imports are resolved against, in order.
+
+        - the project root itself
+        - project_root/src for a "src layout" (src/ is not a package itself)
+        - the parent, when the root is a package that imports itself by name
+          (e.g. analyzing mypkg/ whose code says `from mypkg.x import ...`);
+          hits there still have to be inside the project root
+        """
+        roots = [self.project_root]
+        src = self.project_root / "src"
+        if src.is_dir() and not (src / "__init__.py").exists():
+            roots.append(src)
+        if (self.project_root / "__init__.py").exists():
+            roots.append(self.project_root.parent)
+        return roots
     
     def resolve(self, module: str, from_file: Path, level: int = 0) -> ResolvedImport:
         """Resolve a module name to its file path."""
@@ -50,13 +68,32 @@ class ModuleResolver:
             # from .. import bar
             target = base_dir
         
-        return self._find_module(module or str(base_dir.relative_to(self.project_root)), target)
+        return self._find_module(module or "." * level, target)
     
     def _resolve_absolute(self, module: str) -> ResolvedImport:
-        """Resolve an absolute import."""
+        """Resolve an absolute import against each search root; first internal hit wins."""
         module_path = module.replace('.', '/')
-        target = self.project_root / module_path
-        return self._find_module(module, target)
+        for root in self.search_roots:
+            resolved = self._find_module(module, root / module_path)
+            if resolved.is_internal:
+                return resolved
+        return ResolvedImport(original_module=module, resolved_path=None, is_internal=False)
+
+    def resolve_submodules(self, module: str, from_file: Path, level: int,
+                           names: list[str]) -> list[ResolvedImport]:
+        """For `from X import a, b`: resolve the names that are submodules of package X.
+
+        `from pkg import sub` runs pkg/__init__.py *and* pkg/sub.py, so both are
+        dependencies. Names that are not internal module files are skipped.
+        """
+        found = []
+        for name in names:
+            if name == "*":
+                continue
+            resolved = self.resolve(f"{module}.{name}" if module else name, from_file, level)
+            if resolved.is_internal and resolved.resolved_path:
+                found.append(resolved)
+        return found
     
     def _find_module(self, module: str, target: Path) -> ResolvedImport:
         """Find the actual file for a module path."""

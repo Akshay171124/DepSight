@@ -69,35 +69,36 @@ class DependencyGraphBuilder:
         imports = extractor.extract()
         
         for imp in imports:
-            resolved = self.resolver.resolve(
-                imp.module,
-                file_path,
-                level=imp.level
-            )
-            
-            if resolved.is_internal and resolved.resolved_path and self._included(resolved.resolved_path):
-                rel_target = str(resolved.resolved_path.relative_to(self.project_root))
-                
-                edge = DependencyEdge(
-                    source=rel_source,
-                    target=rel_target,
-                    import_type='relative' if imp.is_relative else 'from' if imp.names else 'import',
-                    is_type_checking=imp.is_type_checking,
-                    is_local=imp.is_local,
-                    line_number=imp.line_number,
-                    names=imp.names,
-                )
-                self.edges.append(edge)
-                
-                # Add edge to graph with metadata
-                self.graph.add_edge(
-                    rel_source, 
-                    rel_target,
-                    type_checking=imp.is_type_checking,
-                    local=imp.is_local,
-                    line=imp.line_number,
-                )
-    
+            resolved = self.resolver.resolve(imp.module, file_path, level=imp.level)
+            targets = [resolved] if resolved.is_internal and resolved.resolved_path else []
+            if imp.names:  # from X import a  ->  X/a.py too, when a is a submodule
+                targets += self.resolver.resolve_submodules(imp.module, file_path, imp.level, imp.names)
+
+            for target in targets:
+                if self._included(target.resolved_path):
+                    self._add_edge(rel_source, target.resolved_path, imp)
+
+    def _add_edge(self, rel_source: str, target_path: Path, imp) -> None:
+        rel_target = str(target_path.relative_to(self.project_root))
+        if rel_target == rel_source:
+            return  # `from . import x` inside pkg/__init__.py resolving to itself
+        self.edges.append(DependencyEdge(
+            source=rel_source,
+            target=rel_target,
+            import_type='relative' if imp.is_relative else 'from' if imp.names else 'import',
+            is_type_checking=imp.is_type_checking,
+            is_local=imp.is_local,
+            line_number=imp.line_number,
+            names=imp.names,
+        ))
+        self.graph.add_edge(
+            rel_source,
+            rel_target,
+            type_checking=imp.is_type_checking,
+            local=imp.is_local,
+            line=imp.line_number,
+        )
+
     def get_edge_info(self, source: str, target: str) -> Optional[DependencyEdge]:
         """Get detailed info about an edge."""
         for edge in self.edges:
