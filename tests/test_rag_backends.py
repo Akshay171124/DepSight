@@ -6,6 +6,7 @@ is downloaded and their results can be compared exactly.
 import hashlib
 import pickle
 import re
+import sys
 
 import numpy as np
 import pytest
@@ -115,16 +116,17 @@ def numpy_rag(kb=KB) -> DualKnowledgeRAG:
 
 # ----------------------------------------------------------------------------- selection
 
-@pytest.fixture(autouse=True)
-def clean_env(monkeypatch):
-    monkeypatch.delenv("RAG_BACKEND", raising=False)
-    monkeypatch.delenv("RAG_CHROMA_DIR", raising=False)
+# tests/conftest.py clears RAG_BACKEND and points RAG_CHROMA_DIR at an empty folder.
+
+def fallback_lines(out: str) -> list[str]:
+    return [line for line in out.splitlines() if line.startswith("[RAG] Using the numpy backend")]
 
 
-def test_backend_selection(monkeypatch):
-    assert resolve_backend() == "numpy"
+def test_explicit_backend_selection(monkeypatch):
     monkeypatch.setenv("RAG_BACKEND", " LangChain ")
     assert resolve_backend() == "langchain"
+    monkeypatch.setenv("RAG_BACKEND", "numpy")
+    assert resolve_backend() == "numpy"
     monkeypatch.setenv("RAG_BACKEND", "faiss")
     with pytest.raises(ValueError, match="Unknown RAG backend 'faiss'"):
         resolve_backend()
@@ -137,6 +139,64 @@ def test_factory_builds_langchain_backend(monkeypatch, tmp_path):
     rag = get_retriever(load_persistent_db=False)
     assert isinstance(rag, LangChainRAG) and rag.persist_dir == tmp_path / "none"
     assert isinstance(get_retriever(load_persistent_db=False, backend="numpy"), DualKnowledgeRAG)
+
+
+def test_default_is_langchain_when_a_complete_index_exists(index, monkeypatch, capsys):
+    persist_dir, _, _ = index
+    monkeypatch.setenv("RAG_CHROMA_DIR", str(persist_dir))
+    monkeypatch.setattr(langchain_kb, "make_embeddings", lambda: FakeEmbeddings())
+    assert resolve_backend() == "langchain"
+    rag = get_retriever()
+    assert isinstance(rag, LangChainRAG) and rag.get_stats()["persistent_chunks_loaded"] == 40
+    assert fallback_lines(capsys.readouterr().out) == []
+
+    monkeypatch.setenv("RAG_BACKEND", "numpy")  # an explicit choice still wins
+    assert isinstance(get_retriever(load_persistent_db=False), DualKnowledgeRAG)
+
+
+def test_default_falls_back_to_numpy_without_an_index(capsys):
+    assert resolve_backend() == "numpy"
+    assert isinstance(get_retriever(load_persistent_db=False), DualKnowledgeRAG)
+    lines = fallback_lines(capsys.readouterr().out)
+    assert len(lines) == 1  # one line, once per process
+    assert "no knowledge-base index at" in lines[0]
+    assert "python -m src.database.build_chroma_index" in lines[0]
+
+
+def test_default_falls_back_to_numpy_with_an_incomplete_index(index, monkeypatch, capsys):
+    persist_dir, _, _ = index
+    langchain_kb.chroma_client(persist_dir).get_collection(langchain_kb.KB_COLLECTION).delete(ids=["dj000000"])
+    monkeypatch.setenv("RAG_CHROMA_DIR", str(persist_dir))
+    assert resolve_backend() == "numpy"
+    [line] = fallback_lines(capsys.readouterr().out)
+    assert "is incomplete (39 of 40 chunks)" in line
+
+
+def test_default_falls_back_to_numpy_without_chromadb(index, monkeypatch, capsys):
+    persist_dir, _, _ = index
+    monkeypatch.setenv("RAG_CHROMA_DIR", str(persist_dir))
+    monkeypatch.setitem(sys.modules, "chromadb", None)  # import chromadb now raises ImportError
+    assert resolve_backend() == "numpy"
+    [line] = fallback_lines(capsys.readouterr().out)
+    assert "langchain-chroma is not installed" in line
+
+
+@pytest.mark.filterwarnings("ignore:legacy embedding function config:DeprecationWarning")
+def test_ef_search_setting_is_applied_to_the_index(index, monkeypatch, capsys):
+    persist_dir, _, _ = index
+
+    def stored_ef_search():
+        col = langchain_kb.chroma_client(persist_dir).get_collection(langchain_kb.KB_COLLECTION)
+        return col.configuration["hnsw"]["ef_search"]
+
+    assert stored_ef_search() == langchain_kb.DEFAULT_EF_SEARCH  # the build uses the default
+    monkeypatch.setenv("RAG_HNSW_EF_SEARCH", "64")
+    LangChainRAG(persist_dir=persist_dir, embeddings=FakeEmbeddings())
+    assert stored_ef_search() == 64 and "ef_search 64" in capsys.readouterr().out
+    for bad in ("0", "-5", "many"):
+        monkeypatch.setenv("RAG_HNSW_EF_SEARCH", bad)
+        with pytest.raises(ValueError, match="RAG_HNSW_EF_SEARCH"):
+            langchain_kb.ef_search()
 
 
 def test_chunk_round_trips_through_chroma_metadata():
@@ -182,7 +242,7 @@ def test_query_time_reads_no_pickle_and_embeds_no_corpus(index, monkeypatch):
 
 def test_missing_index_searches_project_and_patterns_only(tmp_path, capsys):
     rag = LangChainRAG(persist_dir=tmp_path / "absent", embeddings=FakeEmbeddings())
-    assert "No knowledge-base index" in capsys.readouterr().out
+    assert "no knowledge-base index at" in capsys.readouterr().out
     rag.index_code_chunks(PROJECT)
     rag.index_patterns(PATTERNS)
     ctx = rag.retrieve("order payment", n_code=2, n_patterns=2)

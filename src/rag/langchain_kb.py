@@ -15,6 +15,7 @@ import dataclasses
 import json
 import os
 import uuid
+import warnings
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -24,8 +25,27 @@ from ..parser.chunker import ChunkType, CodeChunk
 
 KB_COLLECTION = "django_code"
 DEFAULT_CHROMA_DIR = Path(__file__).parent.parent.parent / "persistent_db" / "chroma"
+BUILD_COMMAND = "python -m src.database.build_chroma_index"
 # Cosine distance, so similarity = 1 - distance (as in the numpy backend).
 COSINE = {"hnsw": {"space": "cosine"}}
+# HNSW candidate-list size at query time for the knowledge base (Chroma's default is 100).
+# Chosen by measuring recall@10 against exact search: docs/rag-backend-comparison.md.
+DEFAULT_EF_SEARCH = 500
+
+
+def ef_search() -> int:
+    """The knowledge base's HNSW ef_search: RAG_HNSW_EF_SEARCH, or DEFAULT_EF_SEARCH."""
+    raw = os.getenv("RAG_HNSW_EF_SEARCH", "").strip()
+    if not raw:
+        return DEFAULT_EF_SEARCH
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"RAG_HNSW_EF_SEARCH must be a positive integer, not {raw!r}")
+    return int(raw)
+
+
+def kb_configuration() -> dict:
+    """Chroma configuration for the knowledge-base collection."""
+    return {"hnsw": {"space": "cosine", "ef_search": ef_search()}}
 
 
 def chroma_dir() -> Path:
@@ -42,6 +62,47 @@ def chroma_client(path: Optional[Path] = None):
     if path is None:
         return chromadb.EphemeralClient(settings=settings)
     return chromadb.PersistentClient(path=str(path), settings=settings)
+
+
+def _check_index(persist_dir: Path):
+    """(collection, "") for a complete index built with EMBEDDING_MODEL, else (None, reason).
+
+    Also sets the collection's ef_search. Chroma reads ef_search when it loads the
+    HNSW index, which the first count() or query in a process does; a change made
+    after that only applies from the next process. So it is set here, before the
+    count, and every opener of the index goes through this function.
+    """
+    if not (persist_dir / "chroma.sqlite3").exists():
+        return None, f"no knowledge-base index at {persist_dir}"
+    client = chroma_client(persist_dir)
+    try:
+        collection = client.get_collection(KB_COLLECTION)
+    except Exception:
+        return None, f"{persist_dir} has no '{KB_COLLECTION}' collection"
+    meta = collection.metadata or {}
+    if meta.get("embedding_model") != EMBEDDING_MODEL:
+        return None, (f"the index at {persist_dir} was built with {meta.get('embedding_model')!r}, "
+                      f"not {EMBEDDING_MODEL!r}")
+    want = ef_search()
+    with warnings.catch_warnings():  # Chroma warns that the stored config has no embedding
+        warnings.simplefilter("ignore", DeprecationWarning)  # function: LangChain embeds instead
+        current = (collection.configuration or {}).get("hnsw", {}).get("ef_search")
+    if current != want:  # stored with the collection: written only when it differs
+        collection.modify(configuration={"hnsw": {"ef_search": want}})
+    count = collection.count()
+    if count != meta.get("num_chunks"):
+        return None, f"the index at {persist_dir} is incomplete ({count:,} of {meta.get('num_chunks')} chunks)"
+    return collection, ""
+
+
+def index_status(persist_dir: Optional[Path] = None) -> tuple[bool, str]:
+    """Whether a complete knowledge-base index exists, and if not, why.
+
+    Needs chromadb (raises ImportError without it) but loads no embedding model.
+    Like every opener, it applies the ef_search setting to the index (see _check_index).
+    """
+    collection, reason = _check_index(Path(persist_dir) if persist_dir else chroma_dir())
+    return collection is not None, reason
 
 
 def make_embeddings(device: Optional[str] = None):
@@ -115,33 +176,19 @@ class LangChainRAG(Retriever):
     # ------------------------------------------------------------------ knowledge base
 
     def _open_knowledge_base(self) -> bool:
-        hint = "Build it once with: python -m src.database.build_chroma_index"
-        if not (self.persist_dir / "chroma.sqlite3").exists():
-            print(f"⚠️ No knowledge-base index at {self.persist_dir}. {hint}. "
+        collection, reason = _check_index(self.persist_dir)
+        if collection is None:
+            # The build command also replaces an incomplete or outdated index.
+            print(f"⚠️ Not using the knowledge base: {reason}. Build it with: {BUILD_COMMAND}. "
                   "Searching project code and patterns only.")
             return False
-        client = chroma_client(self.persist_dir)
-        try:
-            collection = client.get_collection(KB_COLLECTION)
-        except Exception:
-            print(f"⚠️ {self.persist_dir} has no '{KB_COLLECTION}' collection. {hint}.")
-            return False
         meta = collection.metadata or {}
-        count = collection.count()
-        if meta.get("embedding_model") != EMBEDDING_MODEL:
-            print(f"⚠️ Knowledge-base index was built with {meta.get('embedding_model')!r}, not "
-                  f"{EMBEDDING_MODEL!r}; not using it. Rebuild with --rebuild.")
-            return False
-        if count != meta.get("num_chunks"):
-            print(f"⚠️ Knowledge-base index is incomplete ({count:,} of {meta.get('num_chunks')} chunks); "
-                  "not using it. Rebuild with --rebuild.")
-            return False
         self._kb_store = self._Chroma(collection_name=KB_COLLECTION, embedding_function=self.embeddings,
-                                      client=client, create_collection_if_not_exists=False)
-        self._kb_count = count
-        self.metadata = {"num_chunks": count, "repo_url": meta.get("repo_url", "")}
-        print(f"📚 Knowledge-base index: {count:,} chunks from {meta.get('repo_url', 'unknown')} "
-              f"({self.persist_dir})")
+                                      client=chroma_client(self.persist_dir), create_collection_if_not_exists=False)
+        self._kb_count = collection.count()
+        self.metadata = {"num_chunks": self._kb_count, "repo_url": meta.get("repo_url", "")}
+        print(f"📚 Knowledge-base index: {self._kb_count:,} chunks from {meta.get('repo_url', 'unknown')} "
+              f"(ef_search {ef_search()}, {self.persist_dir})")
         return True
 
     # ------------------------------------------------------------------ indexing

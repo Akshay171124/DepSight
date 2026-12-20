@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ..rag.base import EMBEDDING_MODEL
-from ..rag.langchain_kb import COSINE, KB_COLLECTION, chroma_client, chroma_dir, chunk_to_metadata, make_embeddings
+from ..rag.langchain_kb import KB_COLLECTION, chroma_client, chroma_dir, chunk_to_metadata, kb_configuration, make_embeddings
 
 DEFAULT_DB = Path(__file__).parent.parent.parent / "persistent_db"
 
@@ -58,7 +58,7 @@ def build_index(
         collection_name=KB_COLLECTION,
         embedding_function=embeddings or make_embeddings(),
         client=client,
-        collection_configuration=COSINE,
+        collection_configuration=kb_configuration(),
         collection_metadata={"embedding_model": EMBEDDING_MODEL, "num_chunks": len(chunks), "repo_url": repo_url},
     )
     batch_size = max(1, min(batch_size, client.get_max_batch_size()))
