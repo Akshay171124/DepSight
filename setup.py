@@ -14,6 +14,10 @@ setup(
         "pyyaml>=6.0",
         "pydantic>=2.0",
     ],
+    extras_require={
+        # RAG_BACKEND=langchain
+        "langchain": ["langchain-chroma>=1.2.0", "langchain-huggingface>=1.3.0"],
+    },
     entry_points={
         "console_scripts": [
             "cdd=src.cli:app",
