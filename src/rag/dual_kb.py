@@ -63,7 +63,7 @@ No specific patterns matched. Use general software engineering best practices.""
     def to_streamlit_display(
         self, 
         github_url: Optional[str] = None, 
-        cdd_github_url: str = "https://github.com/ritikmahy5/Code-Circular-Dependency-Detection"
+        cdd_github_url: str = "https://github.com/Akshay171124/DepSight"
     ) -> str:
         """Generate display for Streamlit with proper citations."""
         output = []
