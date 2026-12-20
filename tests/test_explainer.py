@@ -49,7 +49,7 @@ def test_explain_cycle_uses_rag_context(simple_cycle_project):
     for file in cycle.files:
         chunks.extend(chunker.chunk_file(simple_cycle_project / file))
 
-    rag = DualKnowledgeRAG(use_chroma=False, load_persistent_db=False)
+    rag = DualKnowledgeRAG(load_persistent_db=False)
     rag.encoder = FakeEncoder()
     rag.index_code_chunks(chunks)
     rag.index_patterns(PatternLoader(PATTERNS_DIR).load_all())
@@ -82,7 +82,7 @@ def test_retrieve_with_capped_persistent_embeddings(tmp_path):
     """When only part of the knowledge base is embedded on demand, retrieval must
     still work and must not cache the partial embeddings (they can't be matched
     back to code_chunks.pkl on the next load)."""
-    rag = DualKnowledgeRAG(use_chroma=False, load_persistent_db=False)
+    rag = DualKnowledgeRAG(load_persistent_db=False)
     rag.encoder = FakeEncoder()
     rag.DEFAULT_PERSISTENT_DB = tmp_path  # keep the cache file out of the repo
     rag.MAX_ONDEMAND_EMBEDDINGS = 3
@@ -99,7 +99,7 @@ def test_retrieve_with_capped_persistent_embeddings(tmp_path):
 
 def test_full_persistent_embeddings_are_cached(tmp_path):
     """When every knowledge-base chunk is embedded, the embeddings are saved for reuse."""
-    rag = DualKnowledgeRAG(use_chroma=False, load_persistent_db=False)
+    rag = DualKnowledgeRAG(load_persistent_db=False)
     rag.encoder = FakeEncoder()
     rag.DEFAULT_PERSISTENT_DB = tmp_path
     rag._persistent_chunks = [_kb_chunk(i) for i in range(3)]

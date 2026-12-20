@@ -1,14 +1,18 @@
-"""Dual knowledge base RAG system with persistent database support."""
-from dataclasses import dataclass, field
+"""NumPy RAG backend (RAG_BACKEND=numpy, the default).
+
+Embeddings are kept in memory and ranked by cosine similarity with numpy. The
+Django knowledge base comes from persistent_db/code_chunks.pkl; its embeddings
+come from code_embeddings.pkl if present, otherwise 5,000 chunks are embedded
+on the first query.
+"""
 from pathlib import Path
-from typing import Optional, List
+from typing import Optional
 import json
 import pickle
 import logging
-import hashlib
-import random
 import numpy as np
 
+from .base import EMBEDDING_MODEL, RAGContext, Retriever, select_code_chunks
 from .embeddings import EmbeddingModel
 from ..parser.chunker import CodeChunk
 from ..knowledge.schemas import RefactoringPattern
@@ -16,152 +20,10 @@ from ..knowledge.schemas import RefactoringPattern
 logger = logging.getLogger(__name__)
 
 
-@dataclass
-class RAGContext:
-    """Combined context from both knowledge bases."""
-    code_chunks: list[CodeChunk] = field(default_factory=list)
-    refactoring_patterns: list[RefactoringPattern] = field(default_factory=list)
-    
-    # Track sources for proper citation
-    from_persistent_db: int = 0  # Count of chunks from pre-built DB
-    from_user_project: int = 0   # Count of chunks from user's project
-    
-    def to_prompt(self) -> str:
-        """Generate prompt context from retrieved items."""
-        code_section = "\n\n".join(
-            f"### {chunk.context_header}\n```python\n{chunk.source_code}\n```"
-            for chunk in self.code_chunks
-        )
-        
-        pattern_section = "\n\n".join(
-            pattern.to_prompt_context()
-            for pattern in self.refactoring_patterns
-        )
-        
-        sections = []
-        
-        if self.code_chunks:
-            sections.append(f"""## Code Being Analyzed (Problem Context)
-
-The following code sections are relevant to your query:
-
-{code_section}""")
-        
-        if self.refactoring_patterns:
-            sections.append(f"""## Knowledge Base Sources (Cite These in Recommendations)
-
-The following refactoring patterns from the knowledge base are relevant:
-
-{pattern_section}""")
-        else:
-            sections.append("""## Knowledge Base Sources
-
-No specific patterns matched. Use general software engineering best practices.""")
-        
-        return "\n\n".join(sections)
-
-    def to_streamlit_display(
-        self, 
-        github_url: Optional[str] = None, 
-        cdd_github_url: str = "https://github.com/Akshay171124/DepSight"
-    ) -> str:
-        """Generate display for Streamlit with proper citations."""
-        output = []
-
-        if self.code_chunks:
-            output.append("<h4>🔍 Code Analyzed:</h4>")
-            if self.from_persistent_db > 0 or self.from_user_project > 0:
-                output.append(f"<p><em>Retrieved {len(self.code_chunks)} chunks "
-                            f"({self.from_persistent_db} from knowledge base, "
-                            f"{self.from_user_project} from current project)</em></p>")
-            output.append("<ul>")
-            for chunk in self.code_chunks:
-                file_path_str = str(chunk.file_path)
-                
-                # Check if this is from persistent DB (Django KB)
-                if chunk.source == 'persistent_db' or "django" in file_path_str.lower():
-                    # Extract clean Django path from the file_path
-                    # Handle paths like "/var/folders/.../T/tmpXXX/repo/tests/..." -> "tests/..."
-                    if "/repo/" in file_path_str:
-                        # Extract everything after "/repo/"
-                        clean_path = file_path_str.split("/repo/")[-1]
-                    elif "django" in file_path_str.lower():
-                        # Find the 'django' part and everything after it
-                        django_path_parts = file_path_str.split('django')
-                        if len(django_path_parts) > 1:
-                            clean_path = 'django' + django_path_parts[-1]
-                            clean_path = clean_path.lstrip('/')
-                        else:
-                            clean_path = file_path_str
-                    else:
-                        clean_path = file_path_str
-                    
-                    django_url = f"https://github.com/django/django/blob/main/{clean_path}#L{chunk.start_line}-L{chunk.end_line}"
-                    link_text = f"{Path(clean_path).name} (Lines {chunk.start_line}-{chunk.end_line})"
-                    output.append(f'<li><a href="{django_url}" target="_blank">📄 {link_text}</a> <em>(Django KB)</em></li>')
-                elif github_url:
-                    # User project chunk - need to extract relative path
-                    try:
-                        # Extract relative path from repo root
-                        # Handle paths like: /var/folders/.../repo_123/scipy/sparse/_dok.py -> scipy/sparse/_dok.py
-                        relative_path = file_path_str
-                        
-                        # Common patterns to extract relative path
-                        if "/repo_" in file_path_str:
-                            # Pattern: .../repo_TIMESTAMP/actual/path
-                            parts = file_path_str.split("/repo_")
-                            if len(parts) > 1:
-                                # Get everything after the repo directory
-                                after_repo = parts[1].split("/", 1)
-                                if len(after_repo) > 1:
-                                    relative_path = after_repo[1]
-                        elif "/extracted/" in file_path_str:
-                            # Pattern: .../extracted/actual/path
-                            relative_path = file_path_str.split("/extracted/", 1)[-1]
-                        elif "/clone/" in file_path_str:
-                            # Pattern: .../clone/actual/path
-                            relative_path = file_path_str.split("/clone/", 1)[-1]
-                        
-                        # Build clean GitHub URL
-                        line_link = f"{github_url}/blob/main/{relative_path}#L{chunk.start_line}-L{chunk.end_line}"
-                        link_text = f"{Path(relative_path).name} (Lines {chunk.start_line}-{chunk.end_line})"
-                        output.append(f'<li><a href="{line_link}" target="_blank">📄 {link_text}</a></li>')
-                    except (ValueError, AttributeError) as e:
-                        # Fallback to plain text if something goes wrong
-                        output.append(f"<li>📄 {Path(file_path_str).name} (Lines {chunk.start_line}-{chunk.end_line})</li>")
-                else:
-                    # No GitHub URL available, show plain text
-                    output.append(f"<li>📄 {Path(file_path_str).name} (Lines {chunk.start_line}-{chunk.end_line})</li>")
-            output.append("</ul>")
-
-        if self.refactoring_patterns:
-            output.append("<h4>📚 Sources Cited for Recommendations:</h4>")
-            output.append("<ul>")
-            for pattern in self.refactoring_patterns:
-                strategy = pattern.refactoring_strategy.value.replace("_", " ").title()
-                complexity = pattern.complexity.value
-                pattern_filename = f"{pattern.pattern_id}.yaml"
-                pattern_url = f"{cdd_github_url}/blob/main/knowledge_base/patterns/{pattern_filename}"
-                
-                output.append(
-                    f'<li>'
-                    f'<a href="{pattern_url}" target="_blank"><strong>📖 {pattern.title}</strong></a><br/>'
-                    f'<em>Source:</em> <a href="{pattern_url}" target="_blank"><code>knowledge_base/patterns/{pattern_filename}</code></a><br/>'
-                    f'<em>Strategy:</em> {strategy} · '
-                    f'<em>Complexity:</em> {complexity} · '
-                    f'<em>Anti-pattern:</em> {pattern.anti_pattern.value}'
-                    f'</li>'
-                )
-            output.append("</ul>")
-        
-        if not self.refactoring_patterns:
-            output.append("<p><em>⚠️ No matching refactoring patterns found in knowledge base.</em></p>")
-
-        return "\n".join(output)
-
-
-class DualKnowledgeRAG:
+class DualKnowledgeRAG(Retriever):
     """RAG system with persistent database support (42k+ code chunks)."""
+
+    backend_name = "numpy"
     
     DEFAULT_PERSISTENT_DB = Path(__file__).parent.parent.parent / "persistent_db"
     # Cap on knowledge-base chunks embedded at query time when no
@@ -170,15 +32,11 @@ class DualKnowledgeRAG:
 
     def __init__(
         self, 
-        persist_dir: Optional[Path] = None,
-        use_chroma: bool = False,
         load_persistent_db: bool = True,
         max_persistent_chunks: int = 0,  # 0 = load ALL chunks (42,660)
     ):
         # Auto-detect GPU (CUDA) if available, use GPU for T4 acceleration
-        self.encoder = EmbeddingModel(device="auto")
-        self.persist_dir = persist_dir
-        self.use_chroma = use_chroma
+        self.encoder = EmbeddingModel(EMBEDDING_MODEL, device="auto")
         self.max_persistent_chunks = max_persistent_chunks
         
         # Separate storage for pre-built vs user chunks
@@ -204,30 +62,8 @@ class DualKnowledgeRAG:
             "patterns": 0,
         }
         
-        if use_chroma:
-            self._init_chroma()
-        
         if load_persistent_db:
             self._load_persistent_database()
-    
-    def _init_chroma(self):
-        """Initialize ChromaDB collections."""
-        try:
-            import chromadb
-            if self.persist_dir:
-                self.client = chromadb.PersistentClient(path=str(self.persist_dir))
-            else:
-                self.client = chromadb.Client()
-            
-            self.code_collection = self.client.get_or_create_collection(
-                name="code_chunks", metadata={"hnsw:space": "cosine"}
-            )
-            self.pattern_collection = self.client.get_or_create_collection(
-                name="refactoring_patterns", metadata={"hnsw:space": "cosine"}
-            )
-        except ImportError:
-            print("ChromaDB not available, using in-memory storage")
-            self.use_chroma = False
     
     def _load_persistent_database(self) -> bool:
         """Load pre-built database with 42k+ code chunks."""
@@ -446,25 +282,7 @@ class DualKnowledgeRAG:
             persistent_indexed.sort(key=lambda x: -x[0])  # Sort by score descending
             persistent_results = persistent_indexed
         
-        # Combine and select the best results with diversity
-        final_code_chunks = []
-        
-        # Ensure minimum from knowledge base if requested
-        if min_from_kb > 0 and persistent_results:
-            num_to_add = min(min_from_kb, len(persistent_results))
-            final_code_chunks.extend([chunk for score, chunk in persistent_results[:num_to_add]])
-            # Remove these from persistent_results to avoid duplication
-            persistent_results = persistent_results[num_to_add:]
-
-        # Combine remaining results and sort globally by score
-        combined_results = user_results + persistent_results
-        combined_results.sort(key=lambda x: -x[0])  # Sort by score descending
-
-        # Add remaining chunks until we reach n_code
-        remaining_needed = n_code - len(final_code_chunks)
-        for score, chunk in combined_results[:remaining_needed]:
-            if chunk not in final_code_chunks:
-                final_code_chunks.append(chunk)
+        final_code_chunks = select_code_chunks(user_results, persistent_results, n_code, min_from_kb)
 
         # Pattern retrieval
         pattern_results = []
@@ -510,65 +328,3 @@ class DualKnowledgeRAG:
         similarities = np.dot(normalized_chunks, query_norm)
         
         return similarities.tolist()
-    
-    def _similarity_search(
-        self,
-        query_embedding,
-        items: list,
-        embeddings: list,
-        n: int,
-        file_filter: Optional[list[str]] = None,
-    ) -> list:
-        """Cosine similarity search."""
-        import numpy as np
-        
-        if not embeddings or not items:
-            return []
-        
-        query_np = np.array(query_embedding)
-        embeddings_np = np.array(embeddings)
-        
-        # Cosine similarity
-        norms = np.linalg.norm(embeddings_np, axis=1) * np.linalg.norm(query_np)
-        norms = np.where(norms == 0, 1e-10, norms)  # Avoid division by zero
-        similarities = np.dot(embeddings_np, query_np) / norms
-        
-        # Get top indices
-        indexed = list(enumerate(similarities))
-        
-        if file_filter and items and hasattr(items[0], 'file_path'):
-            indexed = [(i, s) for i, s in indexed if items[i].file_path in file_filter]
-        
-        indexed.sort(key=lambda x: -x[1])
-        
-        return [items[i] for i, _ in indexed[:n]]
-
-
-def create_rag_with_persistent_db(
-    use_chroma: bool = False,
-    load_patterns: bool = True,
-    max_chunks: int = 0,  # 0 = load ALL 42,660 chunks
-) -> DualKnowledgeRAG:
-    """Factory function to create RAG with persistent database."""
-    rag = DualKnowledgeRAG(
-        use_chroma=use_chroma,
-        load_persistent_db=True,
-        max_persistent_chunks=max_chunks,
-    )
-    
-    if load_patterns:
-        patterns_dir = Path(__file__).parent.parent.parent / "knowledge_base" / "patterns"
-        if patterns_dir.exists():
-            from ..knowledge.loader import PatternLoader
-            loader = PatternLoader(patterns_dir)
-            patterns = loader.load_all()
-            rag.index_patterns(patterns)
-            print(f"✅ Loaded {len(patterns)} refactoring patterns")
-    
-    stats = rag.get_stats()
-    print(f"\n📊 RAG Database Summary:")
-    print(f"   • Knowledge base: {stats['persistent_chunks_loaded']:,} / {stats['persistent_chunks_available']:,} chunks loaded")
-    print(f"   • Patterns: {stats['patterns']}")
-    print(f"   • Total searchable entries: {stats['total_entries']:,}\n")
-    
-    return rag

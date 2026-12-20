@@ -5,6 +5,20 @@ import tempfile
 import shutil
 
 
+@pytest.fixture(autouse=True)
+def no_local_rag_index(monkeypatch, tmp_path_factory):
+    """Keep every test independent of a locally built Chroma index and RAG_* settings.
+
+    With RAG_BACKEND unset the factory picks langchain whenever persistent_db/chroma
+    holds a complete index, which would load the real embedding model in tests.
+    """
+    monkeypatch.delenv("RAG_BACKEND", raising=False)
+    monkeypatch.delenv("RAG_HNSW_EF_SEARCH", raising=False)
+    monkeypatch.setenv("RAG_CHROMA_DIR", str(tmp_path_factory.mktemp("no_index") / "chroma"))
+    from src.rag import factory
+    monkeypatch.setattr(factory, "_fallback_noted", False)
+
+
 @pytest.fixture
 def temp_project():
     """Create a temporary project directory."""
