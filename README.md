@@ -200,7 +200,7 @@ export ANTHROPIC_MODEL=claude-opus-5-5   # the default; any model your account c
 cdd explain test_circular_project --cycle-id 1
 ```
 
-For the Streamlit app, set the key (or sign in) in the shell that runs `streamlit`, with `LLM_PROVIDER=anthropic`, or with `CDD_WEB_PROVIDERS=ollama,anthropic` to choose in the sidebar. Without credentials the call fails with `Anthropic TypeError: "Could not resolve authentication method. …"`. [docs/provider-comparison.md](docs/provider-comparison.md) has one measured `cdd explain` run per provider.
+For the Streamlit app, set the key (or sign in) in the shell that runs `streamlit`, with `LLM_PROVIDER=anthropic`, or with `CDD_WEB_PROVIDERS=ollama,anthropic` to choose in the sidebar. Without credentials the call fails with `Anthropic TypeError: "Could not resolve authentication method. …"`. This block has not been run against the real API: the Anthropic provider is tested only offline (fake clients, and the real SDK against a mock HTTP transport). [docs/provider-comparison.md](docs/provider-comparison.md) has a measured `cdd explain` run with Ollama and the command for adding the Anthropic run.
 
 ### Web UI
 
@@ -305,6 +305,7 @@ This repository is a fork of [ritikmahy5/Code-Circular-Dependency-Detection](htt
 - Without `persistent_db/code_embeddings.pkl` (not committed), only 5,000 of the 42,660 Django chunks (an even spread) are searchable.
 - The persistent store and embeddings are loaded with `pickle`, so only use database files you trust.
 - On a machine with little free memory, a large model can be slower than the default 120 s `OLLAMA_TIMEOUT`; the error then shows as `Ollama ReadTimeout`. Raise the timeout or use a smaller model.
+- The Anthropic provider has not been called against the real API yet; it is covered by offline tests only.
 - With the Anthropic provider, the prompts, which include your project's source code and the retrieved Django chunks, are sent to Anthropic's API, and each call is billed to the account behind the key. Use Ollama for code that must stay on your machine.
 - The Anthropic SDK retries timeouts, so a request that keeps timing out can take up to `ANTHROPIC_TIMEOUT` × (`LLM_MAX_RETRIES` + 1) before it fails.
 - Anthropic replies are capped at 16,000 output tokens. A reply that hits the cap is used as it is; `cdd explain` shows `stop: max_tokens` in that case.
