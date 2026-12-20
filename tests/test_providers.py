@@ -18,7 +18,7 @@ from src.llm import AnthropicLLM, LLMError, LLMResponse, OllamaLLM, describe_err
 from src.llm.claude import FALLBACK_BETA
 from src.llm.factory import web_providers
 
-ENV_VARS = ("ENVIRONMENT", "CDD_WEB_PROVIDERS", "LLM_PROVIDER", "LLM_MAX_RETRIES", "OLLAMA_HOST", "OLLAMA_MODEL",
+ENV_VARS = ("ENVIRONMENT", "RAG_BACKEND", "CDD_WEB_PROVIDERS", "LLM_PROVIDER", "LLM_MAX_RETRIES", "OLLAMA_HOST", "OLLAMA_MODEL",
             "OLLAMA_TIMEOUT", "ANTHROPIC_MODEL", "ANTHROPIC_TIMEOUT", "ANTHROPIC_EFFORT")
 
 

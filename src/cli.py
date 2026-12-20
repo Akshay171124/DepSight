@@ -143,7 +143,7 @@ def explain(
     from .graph.analyzer import CycleAnalyzer
     from .parser.chunker import StructureAwareChunker
     from .knowledge.loader import PatternLoader
-    from .rag.dual_kb import DualKnowledgeRAG
+    from .rag.factory import get_retriever
     from .llm.factory import get_llm
     from .llm.base import describe_error
     from .explainer.generator import CycleExplainer
@@ -198,7 +198,7 @@ def explain(
         
         # Initialize RAG
         task = progress.add_task("Indexing knowledge base...", total=None)
-        rag = DualKnowledgeRAG(use_chroma=False)  # In-memory for simplicity
+        rag = get_retriever()  # RAG_BACKEND: numpy (default) or langchain
         rag.index_code_chunks(all_chunks)
         rag.index_patterns(patterns)
         progress.update(task, completed=True)
