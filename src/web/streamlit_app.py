@@ -31,7 +31,7 @@ try:
     from src.llm.factory import get_llm, default_model, web_providers
     from src.llm.base import describe_error
     from src.knowledge.loader import PatternLoader
-    from src.rag.dual_kb import DualKnowledgeRAG, RAGContext, create_rag_with_persistent_db
+    from src.rag.base import RAGContext
     from src.chat import CodebaseChat
     from src.fixer import AutoFixer, FixStrategy
 except ImportError as e:

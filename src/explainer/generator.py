@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from ..graph.analyzer import CycleInfo
-from ..rag.dual_kb import DualKnowledgeRAG, RAGContext
+from ..rag.base import RAGContext, Retriever
 from ..llm.base import BaseLLM, LLMResponse
 
 
@@ -55,7 +55,7 @@ Focus on the simplest solution that breaks the cycle while maintaining good arch
 class CycleExplainer:
     """Generate natural language explanations for cycles."""
     
-    def __init__(self, rag: DualKnowledgeRAG, llm: BaseLLM):
+    def __init__(self, rag: Retriever, llm: BaseLLM):
         self.rag = rag
         self.llm = llm
         self.last_response: Optional[LLMResponse] = None  # provider, tokens and latency of the last call
