@@ -24,7 +24,7 @@ class CycleInfo:
     severity: SeverityLevel
     
     # Additional metrics
-    has_type_checking_only: bool = False  # All imports are TYPE_CHECKING
+    has_type_checking_only: bool = False  # cycle only closes through TYPE_CHECKING imports
     has_local_imports: bool = False       # Some imports are function-local
     coupling_density: float = 0.0         # Edges / possible edges
     centrality_score: float = 0.0         # How central are these files
@@ -110,10 +110,7 @@ class CycleAnalyzer:
         centrality_score = sum(self._centrality.get(f, 0) for f in files) / len(files)
         
         # Check import types
-        has_type_checking_only = all(
-            self.graph.edges[u, v].get('type_checking', False)
-            for u, v in subgraph.edges()
-        )
+        has_type_checking_only = self._only_type_checking_cycles(scc)
         has_local_imports = any(
             self.graph.edges[u, v].get('local', False)
             for u, v in subgraph.edges()
@@ -146,16 +143,32 @@ class CycleAnalyzer:
             edge_details=edge_details,
         )
     
+    def _runtime_subgraph(self, nodes) -> nx.DiGraph:
+        """The nodes' import edges minus those inside `if TYPE_CHECKING:`."""
+        runtime = nx.DiGraph()
+        runtime.add_nodes_from(nodes)
+        runtime.add_edges_from(
+            (u, v) for u, v, d in self.graph.subgraph(nodes).edges(data=True)
+            if not d.get('type_checking', False)
+        )
+        return runtime
+
+    def _only_type_checking_cycles(self, nodes) -> bool:
+        """True when no cycle is left once TYPE_CHECKING imports are removed,
+        i.e. the cycle cannot fail at runtime."""
+        return nx.is_directed_acyclic_graph(self._runtime_subgraph(nodes))
+
     def _find_cycle_chain(self, scc: set[str]) -> list[str]:
-        """Find a cycle path through the SCC."""
-        subgraph = self.graph.subgraph(scc)
-        try:
-            cycle = nx.find_cycle(subgraph)
-            chain = [edge[0] for edge in cycle]
-            chain.append(chain[0])  # Close the cycle
-            return chain
-        except nx.NetworkXNoCycle:
-            return list(scc) + [list(scc)[0]]
+        """Find a cycle path through the SCC, preferring one that exists at runtime."""
+        for subgraph in (self._runtime_subgraph(scc), self.graph.subgraph(scc)):
+            try:
+                cycle = nx.find_cycle(subgraph)
+                chain = [edge[0] for edge in cycle]
+                chain.append(chain[0])  # Close the cycle
+                return chain
+            except nx.NetworkXNoCycle:
+                continue
+        return list(scc) + [list(scc)[0]]
     
     def _create_simple_cycle(self, cycle_id: int, node1: str, node2: str) -> CycleInfo:
         """Create a CycleInfo for a simple 2-node cycle."""
@@ -166,10 +179,7 @@ class CycleAnalyzer:
             self._centrality.get(node1, 0) + self._centrality.get(node2, 0)
         ) / 2
         
-        has_type_checking_only = (
-            self.graph.edges[node1, node2].get('type_checking', False) and
-            self.graph.edges[node2, node1].get('type_checking', False)
-        )
+        has_type_checking_only = self._only_type_checking_cycles([node1, node2])
         
         severity = self._compute_severity(2, centrality_score, has_type_checking_only)
         
