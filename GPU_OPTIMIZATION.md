@@ -1,5 +1,7 @@
 # GPU Optimization Guide
 
+> **Status (December 2026):** this document predates the current [README](README.md) and is kept for reference. Where the two disagree, the README is correct. Corrected here: vector search is NumPy on the CPU (no FAISS), and the unmeasured speed-up figures were removed.
+
 This project is fully optimized for GPU acceleration. All components that can benefit from GPU will automatically use it when available.
 
 ## GPU-Accelerated Components
@@ -9,17 +11,14 @@ This project is fully optimized for GPU acceleration. All components that can be
 - **Location:** `src/rag/embeddings.py`
 - **Optimization:**
   - Auto-detects CUDA and uses GPU if available
-  - Larger batch sizes (128) for GPU vs CPU (32)
+  - Batch size 256 on CUDA, 64 on Apple MPS, 32 on CPU
   - Direct GPU loading for better performance
-- **Performance Gain:** 5-10x faster embedding generation
 
-### 2. **FAISS Vector Search**
-- **Status:** ✅ GPU-optimized
-- **Package:** `faiss-gpu` (instead of `faiss-cpu`)
-- **Optimization:**
-  - GPU-accelerated similarity search
-  - Handles large vector databases efficiently
-- **Performance Gain:** 10-50x faster similarity search on large datasets
+### 2. **Vector Search**
+- **Status:** CPU
+- **Location:** `src/rag/dual_kb.py`
+- In-memory NumPy cosine similarity over the stored embeddings. FAISS is not used
+  (an earlier Dockerfile installed it, but no code imported it).
 
 ### 3. **Ollama LLM**
 - **Status:** ✅ GPU-optimized
@@ -27,7 +26,6 @@ This project is fully optimized for GPU acceleration. All components that can be
 - **Optimization:**
   - GPU passthrough configured
   - Ollama automatically uses GPU for model inference
-- **Performance Gain:** 3-5x faster LLM responses
 
 ### 4. **PyTorch**
 - **Status:** ✅ CUDA-enabled
@@ -42,16 +40,10 @@ The system automatically:
 1. Detects if CUDA is available
 2. Falls back to CPU if GPU is not available
 3. Optimizes batch sizes based on device
-4. Uses appropriate libraries (faiss-gpu vs faiss-cpu)
 
 ## Performance Comparison
 
-| Operation | CPU | GPU | Speedup |
-|-----------|-----|-----|---------|
-| Embedding 1000 chunks | ~60s | ~6s | 10x |
-| FAISS search (42k vectors) | ~200ms | ~5ms | 40x |
-| LLM inference (codellama:13b) | ~5s | ~1s | 5x |
-| Full RAG query | ~8s | ~1.5s | 5x |
+No benchmark in this repository compares CPU and GPU timings, so no speed-up figures are given here.
 
 ## Requirements
 
@@ -132,13 +124,6 @@ For GCP deployment with GPU:
    ```bash
    docker-compose exec cdd python -c "import torch; print(torch.cuda.is_available())"
    ```
-
-### FAISS GPU Issues
-
-If `faiss-gpu` fails to install:
-- Ensure CUDA is available during build
-- Try building on a GPU-enabled machine
-- Fallback: Use `faiss-cpu` (will work but slower)
 
 ### Performance Issues
 

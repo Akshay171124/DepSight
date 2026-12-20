@@ -1,3 +1,6 @@
+NOTE (December 2026): this diagram predates the current README.md; where they
+disagree, the README is correct. FAISS/Pyvis/"100%" claims corrected below.
+
 
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                                                                             │
@@ -78,8 +81,8 @@
 │  • Identify circular dependencies                                           │
 │  • Calculate coupling density                                               │
 │  • Compute centrality scores                                                │
-│  • Performance: 0.10-0.24ms detection time                                  │
-│  • Accuracy: 100% completeness guaranteed                                   │
+│  • 0.10-0.24 ms detection on the 2-3 file test fixtures                     │
+│  • One cycle per strongly connected component                               │
 │                                                                             │
 └────────┬────────────────────────────────────────────────────────────────────┘
          │
@@ -111,8 +114,8 @@
 │  │  • 42,660 code chunks from Django codebase                           │ │
 │  │  • Semantic embeddings via sentence-transformers                     │ │
 │  │  • Model: all-MiniLM-L6-v2 (384 dimensions)                          │ │
-│  │  • FAISS vector similarity search                                    │ │
-│  │  • Retrieval time: 4.5-4.8ms per query                               │ │
+│  │  • In-memory NumPy cosine similarity                                 │ │
+│  │  • Retrieval: ~4.5 ms/query over the test fixtures' chunks           │ │
 │  │                                                                       │ │
 │  └───────────────────────────────────────────────────────────────────────┘ │
 │                                                                             │
@@ -173,7 +176,7 @@
 │                    VISUALIZATION ENGINE                                     │
 │                  (src/visualization/graph_viz.py)                           │
 │                                                                             │
-│  • Interactive Pyvis network graphs                                         │
+│  • Interactive vis.js network graphs                                        │
 │  • Color-coded by severity (red=critical, yellow=medium, green=low)       │
 │  • Node size by centrality                                                  │
 │  • Edge labels showing import types                                         │
@@ -193,12 +196,12 @@
 
 KEY FEATURES:
 
-✅ Persistent Database: 42,664 entries (42,660 code chunks + 4 patterns)
+✅ Persistent Database: 42,697 entries (42,660 code chunks + 37 patterns)
 ✅ Local LLM: Ollama CodeLlama 13B (no external APIs)
 ✅ Clickable Citations: GitHub URLs to source files and patterns
 ✅ RAG Architecture: Dual knowledge base for context-aware explanations
-✅ Performance: <1ms graph building, <0.25ms cycle detection, <5ms RAG retrieval
-✅ Accuracy: 100% cycle detection completeness (Tarjan's SCC algorithm)
+✅ Performance (2-3 file test fixtures, tests/fixtures/benchmark_results.json): ~1 ms graph building, <0.25 ms cycle detection
+✅ Every strongly connected component of the resolved import graph is reported
 
 ═══════════════════════════════════════════════════════════════════════════════
 
@@ -209,7 +212,7 @@ DATA FLOW:
 3. Parser → Chunker → Create 14.8 chunks/file
 4. Chunks → Stored in persistent database (42,660 entries)
 5. Imports → Graph Builder → NetworkX graph
-6. Graph → Tarjan's SCC → Detect all cycles (100% completeness)
+6. Graph → strongly connected components → one cycle per component
 7. Cycles → Severity Scorer → Classify by impact
 8. Cycles → RAG → Retrieve similar code + patterns
 9. RAG Context → Ollama LLM → Generate explanations
@@ -222,9 +225,9 @@ TECHNOLOGIES:
 • Frontend: Streamlit 1.28+
 • Graph: NetworkX 3.0+ (Tarjan's SCC algorithm)
 • Embeddings: sentence-transformers 5.1.2 (all-MiniLM-L6-v2)
-• Vector Store: FAISS-CPU 1.13.1
+• Vector Store: in-memory NumPy (no FAISS)
 • LLM: Ollama (CodeLlama 13B local)
-• Visualization: Pyvis 0.3.2
+• Visualization: vis.js (CDN) in generated HTML
 • Language: Python 3.11+
 • Storage: Pickle (code chunks), JSON (patterns)
 

@@ -1,5 +1,7 @@
 # 🐳 Quick Start with Docker
 
+> **Status (December 2026):** this document predates the current [README](README.md) and is kept for reference. Where the two disagree, the README is correct.
+
 ## Prerequisites
 - [Docker](https://docs.docker.com/get-docker/) installed
 - [Docker Compose](https://docs.docker.com/compose/install/) installed

@@ -1,5 +1,7 @@
 # Quick Deployment Guide
 
+> **Status (December 2026):** this document predates the current [README](README.md) and is kept for reference. Where the two disagree, the README is correct. The Cloud Run path has no Ollama; graph analysis works there, LLM features need an `OLLAMA_HOST` the service can reach.
+
 ## 🚀 Quick Start (5 minutes)
 
 ### For GCP Deployment:
