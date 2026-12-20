@@ -115,8 +115,10 @@ class DependencyVisualizer:
     def _generate_standalone_html(self, nodes: list, edges: list, height: str, width: str) -> str:
         """Generate self-contained HTML with vis.js from CDN."""
         
-        nodes_json = json.dumps(nodes)
-        edges_json = json.dumps(edges)
+        # "</" would end the <script> block early (a folder can be named "x<"),
+        # so escape it; "<\/" is the same string to JavaScript.
+        nodes_json = json.dumps(nodes).replace("</", "<\\/")
+        edges_json = json.dumps(edges).replace("</", "<\\/")
         
         html = f'''<!DOCTYPE html>
 <html>

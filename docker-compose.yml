@@ -41,6 +41,8 @@ services:
       - OLLAMA_HOST=http://ollama:11434
       - ENVIRONMENT=production
       - PYTHONUNBUFFERED=1
+      # "Local Directory" is limited to the mounted folder (port 8501 is public on a VM)
+      - CDD_LOCAL_ROOT=/app/project_to_analyze
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=compute,utility
     deploy:

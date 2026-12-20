@@ -92,3 +92,49 @@ def test_cycles_sorted_most_severe_first():
     cycles = CycleAnalyzer(graph).find_all_cycles()
 
     assert [c.severity for c in cycles] == [SeverityLevel.CRITICAL, SeverityLevel.LOW]
+
+
+def test_exclude_tests_option(temp_project):
+    """exclude_tests leaves test files and test directories out of the graph."""
+    (temp_project / "app").mkdir()
+    (temp_project / "app" / "a.py").write_text("from app import b\n")
+    (temp_project / "app" / "b.py").write_text("x = 1\n")
+    (temp_project / "tests").mkdir()
+    (temp_project / "tests" / "helpers.py").write_text("from app import a\n")
+    (temp_project / "app" / "test_a.py").write_text("from app import a\n")
+    (temp_project / "conftest.py").write_text("")
+
+    everything = DependencyGraphBuilder(temp_project).build()
+    no_tests = DependencyGraphBuilder(temp_project, exclude_tests=True).build()
+
+    assert {"tests/helpers.py", "app/test_a.py", "conftest.py"} <= set(everything.nodes)
+    assert set(no_tests.nodes) == {"app/a.py", "app/b.py"}
+
+
+def test_cycle_closed_only_by_type_checking_import_is_low():
+    """One TYPE_CHECKING edge is enough to break the cycle at runtime."""
+    import networkx as nx
+    g = nx.DiGraph()
+    for a, b in [("a.py", "b.py"), ("b.py", "c.py"), ("c.py", "d.py"), ("d.py", "e.py")]:
+        g.add_edge(a, b, type_checking=False)
+    g.add_edge("e.py", "a.py", type_checking=True)  # only the closing edge is type-only
+    g.add_edge("x.py", "y.py", type_checking=False)
+    g.add_edge("y.py", "x.py", type_checking=True)
+
+    cycles = {tuple(c.files): c for c in CycleAnalyzer(g).find_all_cycles()}
+    big, pair = cycles[("a.py", "b.py", "c.py", "d.py", "e.py")], cycles[("x.py", "y.py")]
+    assert big.has_type_checking_only and big.severity == SeverityLevel.LOW
+    assert pair.has_type_checking_only and pair.severity == SeverityLevel.LOW
+
+
+def test_runtime_cycle_inside_group_keeps_its_severity():
+    import networkx as nx
+    g = nx.DiGraph()
+    for a, b in [("a.py", "b.py"), ("b.py", "c.py"), ("c.py", "d.py"), ("d.py", "a.py")]:
+        g.add_edge(a, b, type_checking=False)
+    g.add_edge("d.py", "e.py", type_checking=False)
+    g.add_edge("e.py", "a.py", type_checking=True)
+    (cycle,) = CycleAnalyzer(g).find_all_cycles()
+    assert not cycle.has_type_checking_only
+    assert cycle.severity == SeverityLevel.CRITICAL  # 5 files
+    assert "e.py" not in cycle.chain  # the example chain is a runtime cycle

@@ -13,7 +13,7 @@ flowchart LR
     subgraph entry["Entry points"]
         CLI["cdd CLI<br/>src/cli.py"]
         UI["Streamlit app<br/>src/web/streamlit_app.py"]
-        API["FastAPI app (stub)<br/>src/web/app.py"]
+        API["FastAPI app<br/>src/web/app.py"]
     end
 
     subgraph core["Analysis"]
@@ -34,26 +34,31 @@ flowchart LR
     LLM["Ollama<br/>(default codellama:13b)"]
     FEAT["Chat · explanations ·<br/>auto-fix drafts"]
 
-    IN --> CLI & UI
-    CLI & UI --> PARSE --> GRAPH --> SCORE
+    IN --> CLI & UI & API
+    CLI & UI & API --> PARSE --> GRAPH --> SCORE
     GRAPH --> VIZ
     GRAPH -- "files in cycles" --> CHUNK --> EMB
     PAT --> EMB
     DJ -. optional .-> EMB
     EMB --> RET --> FEAT
     FEAT <--> LLM
-    API -. not wired up .-> core
 ```
 
 ## Components
 
 ### Cycle detection (`src/parser/`, `src/graph/`, `src/scoring/`)
 
-- **Language support:** Python only. Every `*.py` file under the project root becomes a node in the graph.
+- **Language support:** Python only. Every `*.py` file under the project root becomes a node in the graph (test files can be left out: `--exclude-tests` in the CLI, a checkbox in the UI, `exclude_tests=true` in the API).
 - **Import extraction:** an `ast.NodeVisitor` records `import` and `from … import` statements, including relative imports. Each import is tagged if it sits inside an `if TYPE_CHECKING:` block or inside a function.
-- **Resolution:** imports are resolved against the project root to a `module.py` or `package/__init__.py` file. Imports that don't resolve to a file inside the project (standard library, third-party packages) are left out of the graph.
+- **Resolution:** imports are resolved to a `module.py` or `package/__init__.py` file inside the project. Absolute imports are looked up under the project root, then under `src/` (for a src layout), then, when the analyzed folder is itself a package, under its parent (so `mypkg/` can import itself as `mypkg.x`). `from pkg import sub` and `from . import sub` add an edge to `pkg/sub.py` as well as to `pkg/__init__.py`. Imports that don't resolve to a file inside the project (standard library, third-party packages) are left out of the graph.
 - **Detection:** `networkx.strongly_connected_components` (Tarjan's algorithm) finds every strongly connected component with more than one file. Each component is reported as **one cycle**, with a single example import chain from `networkx.find_cycle`.
-- **Severity:** the analyzer assigns a level (`low`/`medium`/`high`/`critical`) from cycle length, betweenness centrality and whether the cycle consists only of `TYPE_CHECKING` imports. `SeverityScorer` separately computes a weighted 0–100 score from length, coupling density, centrality and import type, plus a priority rank and an effort estimate.
+- **Severity:** each cycle gets one level, used by the CLI, UI and API alike:
+  - `low`: 2 files, or the cycle disappears once `TYPE_CHECKING` imports are removed (it cannot fail at runtime)
+  - `medium`: 3 files
+  - `high`: 4 files
+  - `critical`: 5 or more files, or mean betweenness centrality above 0.3
+
+  `SeverityScorer` also computes a weighted 0–100 score from length, coupling density, centrality and import type. Cycles are ordered by level, then by score.
 
 ### CLI (`src/cli.py`)
 
@@ -61,7 +66,7 @@ Built with Typer. The entry point is `cdd`; `python -m src.cli` works too.
 
 | Command | Arguments and options | What it does |
 |---|---|---|
-| `analyze PATH` | `-o, --output FILE` (JSON) · `-v, --verbose` | Builds the graph, finds and scores cycles, and prints a table. `-v` lists every import in each cycle with its line number and `TYPE_CHECKING`/local flags. `-o` writes the results as JSON. |
+| `analyze PATH` | `-o, --output FILE` (JSON) · `-v, --verbose` · `--exclude-tests` | Builds the graph, finds and scores cycles, and prints a table. `-v` lists every import in each cycle with its line number and `TYPE_CHECKING`/local flags. `-o` writes the results as JSON (the same JSON `POST /analyze` returns). |
 | `visualize PATH` | `-o, --output FILE` (default `dependency_graph.html`) | Writes an interactive HTML graph with files in cycles highlighted. The page loads vis-network from unpkg, so viewing it needs an internet connection. |
 | `explain PATH` | `-c, --cycle-id N` (default 1) · `-p, --patterns DIR` | Asks the LLM to explain one cycle, using retrieved code and patterns: root cause, impact, a recommended fix citing patterns, a step-by-step plan and verification steps. It also loads the Django corpus (see [RAG pipeline](#rag-pipeline-srcrag-srcparserchunkerpy-srcknowledge)), so expect a slow first query on CPU. |
 | `chat PATH` | — | Interactive question-and-answer session about the project's cycles, using RAG and Ollama. Type `stats` to see index sizes, `quit` to exit. |
@@ -72,19 +77,29 @@ Built with Typer. The entry point is `cdd`; `python -m src.cli` works too.
 A Streamlit app with five tabs:
 
 1. **Input:** analyze a GitHub repository (shallow `git clone`, with sample repos for Django, FastAPI, Flask and Requests), an uploaded `.py` or `.zip`, a local directory path, or one of the fixtures in `tests/fixtures/`.
+   - Clones are limited to `https://` URLs on github.com, gitlab.com and bitbucket.org (change the list with `CDD_GIT_HOSTS`).
+   - If `CDD_LOCAL_ROOT` is set, "Local Directory" only accepts paths inside it.
 2. **Analysis:** list of cycles with filters (severity, size) and sorting. Each cycle shows its module path, severity metrics and a "View Code Context" button.
 3. **Visualization:** the interactive dependency graph, with an HTML download.
-4. **Fix Suggestions:** pick a cycle and a strategy. The LLM rewrites the importing files to use a lazy import or a `TYPE_CHECKING` guard and shows a unified diff. Files over 5,000 characters are skipped, with a note saying so. The "Apply Fix" button currently has no effect (see [Known limitations](#known-limitations)).
+4. **Fix Suggestions:** pick a cycle and a strategy. The LLM rewrites the importing files to use a lazy import or a `TYPE_CHECKING` guard and shows a unified diff. Files over 5,000 characters are skipped, with a note saying so. "Apply Fix" writes a fix to disk only if the LLM's output parses as Python; otherwise the file is left unchanged and the error is shown.
 5. **AI Assistant:** chat about the analyzed project. Answers show which code chunks and patterns were retrieved, with GitHub links. A checkbox (off by default) also loads a sample of the Django corpus.
+
+The sidebar sets the Ollama model (default `OLLAMA_MODEL`, else `codellama:13b`) and whether test files are included (off by default).
 
 ### API (`src/web/app.py`)
 
-A minimal FastAPI app, not used by the UI or the deployment config:
+A small FastAPI app. The deployment config doesn't start it.
 
 | Method | Path | Behaviour |
 |---|---|---|
 | `GET` | `/` | Returns an HTML form for uploading a `.zip` |
-| `POST` | `/analyze` | Accepts a file upload; **not implemented** (returns `null`) |
+| `POST` | `/analyze` | Takes a `.zip` (form field `file`, optional `?exclude_tests=true`) and returns the same JSON as `cdd analyze -o`. |
+
+Limits on `POST /analyze`:
+- Only `.py` files are extracted. Entries with absolute or `..` paths, and symbolic links, are rejected (400).
+- The request body is capped at 51 MB while it streams in.
+- 200 MB of Python once extracted, 5,000 files and 25,000 internal imports (413).
+- If the archive holds a single top-level folder (as GitHub's "Download ZIP" does), that folder is the project root.
 
 ### RAG pipeline (`src/rag/`, `src/parser/chunker.py`, `src/knowledge/`)
 
@@ -99,7 +114,13 @@ A minimal FastAPI app, not used by the UI or the deployment config:
 
 ### LLM backend (`src/llm/`)
 
-`OllamaLLM` calls Ollama's `/api/generate` endpoint with temperature 0.3. `get_llm()` reads `ENVIRONMENT` (`local`, `gcp`, `production` or `dev`), `OLLAMA_HOST` (default `http://localhost:11434`) and `OLLAMA_MODEL` (default `codellama:13b`). Ollama is the only backend that's implemented.
+`OllamaLLM` calls Ollama's `/api/generate` endpoint with temperature 0.3. `get_llm()` reads these variables:
+- `ENVIRONMENT`: `local`, `gcp`, `production` or `dev`
+- `OLLAMA_HOST`: default `http://localhost:11434`
+- `OLLAMA_MODEL`: default `codellama:13b`
+- `OLLAMA_TIMEOUT`: seconds, default 120
+
+Ollama is the only backend that's implemented.
 
 ## Setup and running
 
@@ -146,9 +167,10 @@ To use another model or host, export the variables in your shell. The code does 
 ```bash
 export OLLAMA_MODEL=codellama:7b
 export OLLAMA_HOST=http://localhost:11434
+export OLLAMA_TIMEOUT=600          # seconds; raise it on a machine where the model runs slowly
 ```
 
-Without Ollama running, `chat` and `explain` still retrieve context, but the LLM call fails with `All connection attempts failed`.
+Without Ollama running, `chat` and `explain` still retrieve context, but the LLM call fails with `ConnectError: All connection attempts failed`.
 
 ### Web UI
 
@@ -156,16 +178,17 @@ Without Ollama running, `chat` and `explain` still retrieve context, but the LLM
 streamlit run src/web/streamlit_app.py    # http://localhost:8501
 ```
 
-### API (stub)
+### API
 
 ```bash
 uvicorn src.web.app:app --reload          # http://localhost:8000, docs at /docs
+curl -F "file=@project.zip" http://localhost:8000/analyze
 ```
 
 ### Tests
 
 ```bash
-pytest                                   # 22 tests; no Ollama or model download needed
+pytest                                   # 56 tests; no Ollama or model download needed
 ```
 
 ## Deployment
@@ -175,8 +198,8 @@ All deployment files target the Streamlit app. Both compose files pass `docker c
 ### Docker Compose (root `docker-compose.yml`)
 
 - `ollama`: the `ollama/ollama` image on port 11434, with an NVIDIA GPU reservation and a persistent `ollama_data` volume.
-- `cdd`: built from the root `Dockerfile`, published on port 8501, with `OLLAMA_HOST=http://ollama:11434` and an NVIDIA GPU reservation.
-- The root `Dockerfile` starts from `nvidia/cuda:12.1.0-cudnn8-runtime-ubuntu22.04` with Python 3.11. It installs CUDA builds of PyTorch, tries `faiss-gpu` and falls back to `faiss-cpu` (the code doesn't use FAISS), copies `src/`, `knowledge_base/` and `persistent_db/`, and runs Streamlit with a health check on `/_stcore/health`.
+- `cdd`: built from the root `Dockerfile` and published on port 8501, with an NVIDIA GPU reservation. It sets `OLLAMA_HOST=http://ollama:11434` and `CDD_LOCAL_ROOT=/app/project_to_analyze`; `./project_to_analyze` is mounted there read-only.
+- The root `Dockerfile` starts from `nvidia/cuda:12.1.0-cudnn8-runtime-ubuntu22.04` with Python 3.11. It installs CUDA builds of PyTorch, copies `src/`, `knowledge_base/` and `persistent_db/`, and runs Streamlit with a health check on `/_stcore/health`.
 
 ```bash
 docker compose up -d
@@ -190,8 +213,12 @@ Both services reserve an NVIDIA GPU, so this setup expects a host with the NVIDI
 
 `deploy.sh` uses the project configured in `gcloud` and offers three options:
 
-1. **Cloud Run:** `gcloud builds submit` to `gcr.io/$PROJECT_ID/circular-dependency-detective`, then `gcloud run deploy` in `us-central1` with 4 GiB of memory, 2 vCPUs, port 8501, a 3600 s timeout and `--allow-unauthenticated`. No Ollama service is deployed with it, so the LLM features won't work on Cloud Run as configured.
-2. **Compute Engine:** creates an `n1-standard-4` VM (`cdd-vm`, `us-central1-a`, Container-Optimized OS, 50 GB disk) with `deploy/gcp-startup.sh` as its startup script, and opens TCP 8501 to `0.0.0.0/0`. The script then expects you to SSH in, clone the repo and run `docker-compose up -d`.
+1. **Cloud Run:** `gcloud builds submit` to `gcr.io/$PROJECT_ID/circular-dependency-detective`, then `gcloud run deploy` in `us-central1` with 4 GiB of memory, 2 vCPUs, port 8501, a 3600 s timeout and `--allow-unauthenticated`.
+   - No Ollama runs on Cloud Run. The script asks for the URL of an Ollama server the service can reach; leave it blank for analysis only.
+   - It sets `CDD_LOCAL_ROOT`.
+2. **Compute Engine:** creates an `n1-standard-4` VM (`cdd-vm`, `us-central1-a`) with Ubuntu 22.04, one NVIDIA T4, a 50 GB disk and `deploy/gcp-startup.sh` as its startup script. It opens TCP 8501 to `0.0.0.0/0`.
+   - The startup script installs Docker and clones the repository to `/opt/cdd`.
+   - Once the NVIDIA driver and container toolkit are installed (by hand, [GCP_DEPLOYMENT.md](GCP_DEPLOYMENT.md) Step 3), it runs `docker compose up` and pulls the model. Re-run it with `sudo google_metadata_script_runner startup`.
 3. **Build and push the image only.**
 
 ### Older files in `deploy/`
@@ -240,26 +267,21 @@ This repository is a fork of [ritikmahy5/Code-Circular-Dependency-Detection](htt
 
 **Detection**
 - Only Python is supported, and only static imports. `importlib` calls, `__import__` and other dynamic imports are invisible.
-- Absolute imports are resolved relative to the folder you analyze, so a project whose packages live under a subfolder (for example a `src/` layout) can come out with missing edges.
-- `from package import name` always points to `package/__init__.py`, even when `name` is a submodule.
+- `from pkg import name` adds an edge to `pkg/name.py` whenever that file exists, even if `pkg/__init__.py` defines its own `name` (then Python never imports the submodule).
 - Each strongly connected component is reported as one cycle with one example chain. A large component may contain several distinct loops, and they are not listed separately.
-- The severity level from the analyzer and the 0–100 score from `SeverityScorer` use different rules and can disagree. For example, one cycle can be labelled `CRITICAL` while scoring 52.6.
+- Imports inside functions are flagged (`local`) but still count as runtime edges for severity.
 
 **LLM and RAG**
 - Without `persistent_db/code_embeddings.pkl` (not committed), only 5,000 of the 42,660 Django chunks (an even spread) are searchable.
-- `persistent_db/metadata.json` still lists 4 patterns; the knowledge base now has 37.
 - The persistent store and embeddings are loaded with `pickle`, so only use database files you trust.
-- Ollama requests use a fixed 120-second timeout (`src/llm/ollama.py`) that can't be configured. On a machine with little free memory, a large model can exceed it; the error then shows as `ReadTimeout`.
-- The auto-fixer replaces whole files with the LLM's output, so it only handles files up to 5,000 characters. The "Extract Interface" and "Merge Modules" strategies produce no fixes.
+- On a machine with little free memory, a large model can be slower than the default 120 s `OLLAMA_TIMEOUT`; the error then shows as `ReadTimeout`. Raise the timeout or use a smaller model.
+- The auto-fixer replaces whole files with the LLM's output, so it only handles files up to 5,000 characters. A reply that isn't valid Python is refused, but a valid one is written as-is: review the diff first. The "Extract Interface" and "Merge Modules" strategies produce no fixes.
 
 **Web UI and API**
-- These sidebar settings are shown but not used: LLM provider, model, API key, explanation detail, minimum cycle size, include test files, track external dependencies. OpenAI and Claude are not implemented.
-- "Apply Fix" in the Fix Suggestions tab does nothing: the button is created inside the "Generate Automated Fix" button's block, so the click's rerun never reaches it. Calling `AutoFixer.apply_fixes(..., dry_run=False)` from Python does write the files.
-- The app uses `st.components.v1.html`, which Streamlit has marked for removal. `requirements.txt` sets no upper bound on Streamlit's version.
-- The "Local Directory" input reads any path on the machine running the app, so be careful when deploying it publicly.
-- `POST /analyze` in the FastAPI app is not implemented.
+- Neither the Streamlit app nor the API has authentication or rate limiting. A public deployment lets anyone run analyses, clone from the allowed hosts and, if Ollama is configured, use the LLM.
+- The graph page loads vis-network from unpkg, so it needs an internet connection.
 
 **Project hygiene**
 - No code loads `.env` files; the variables in `.env.example` must be exported in the shell.
-- In `deploy.sh`, the Compute Engine option boots Container-Optimized OS, which has no `apt-get`, but `deploy/gcp-startup.sh` calls `apt-get`.
-- Several older docs (`GCP_DEPLOYMENT.md`, `DEPLOYMENT_QUICKSTART.md`, `GPU_OPTIMIZATION.md`, `docs/architecture.txt`) were not checked against the code; `docs/architecture.txt`, for example, names FAISS as the vector store.
+- The Dockerfile, compose files and GCP scripts have only been checked statically (`bash -n`, `docker compose config`); no image has been built and nothing has been deployed while writing this README.
+- The older docs (`GCP_DEPLOYMENT.md`, `DEPLOYMENT_QUICKSTART.md`, `GPU_OPTIMIZATION.md`, `GPU_SETUP_SUMMARY.md`, `DOCKER_INSTRUCTIONS.md`, `docs/architecture.txt`) carry a note pointing here; their claims that contradicted the code were corrected, but they were not rewritten.

@@ -19,18 +19,36 @@ class DependencyEdge:
     names: list[str] = field(default_factory=list)
 
 
+TEST_DIR_NAMES = {"tests", "test"}
+
+
+def is_test_file(rel_path: Path) -> bool:
+    """True for files in a tests/ or test/ directory, test_*.py, *_test.py and conftest.py."""
+    name = rel_path.name
+    return (
+        any(part in TEST_DIR_NAMES for part in rel_path.parts[:-1])
+        or name.startswith("test_")
+        or name.endswith("_test.py")
+        or name == "conftest.py"
+    )
+
+
 class DependencyGraphBuilder:
     """Builds a directed dependency graph from Python files."""
     
-    def __init__(self, project_root: Path):
+    def __init__(self, project_root: Path, exclude_tests: bool = False):
         self.project_root = project_root.resolve()
         self.resolver = ModuleResolver(project_root)
+        self.exclude_tests = exclude_tests
         self.graph = nx.DiGraph()
         self.edges: list[DependencyEdge] = []
     
+    def _included(self, path: Path) -> bool:
+        return not (self.exclude_tests and is_test_file(path.relative_to(self.project_root)))
+    
     def build(self) -> nx.DiGraph:
         """Build the complete dependency graph."""
-        python_files = self.resolver.get_all_python_files()
+        python_files = [f for f in self.resolver.get_all_python_files() if self._included(f)]
         
         # Add all files as nodes
         for file_path in python_files:
@@ -51,35 +69,36 @@ class DependencyGraphBuilder:
         imports = extractor.extract()
         
         for imp in imports:
-            resolved = self.resolver.resolve(
-                imp.module,
-                file_path,
-                level=imp.level
-            )
-            
-            if resolved.is_internal and resolved.resolved_path:
-                rel_target = str(resolved.resolved_path.relative_to(self.project_root))
-                
-                edge = DependencyEdge(
-                    source=rel_source,
-                    target=rel_target,
-                    import_type='relative' if imp.is_relative else 'from' if imp.names else 'import',
-                    is_type_checking=imp.is_type_checking,
-                    is_local=imp.is_local,
-                    line_number=imp.line_number,
-                    names=imp.names,
-                )
-                self.edges.append(edge)
-                
-                # Add edge to graph with metadata
-                self.graph.add_edge(
-                    rel_source, 
-                    rel_target,
-                    type_checking=imp.is_type_checking,
-                    local=imp.is_local,
-                    line=imp.line_number,
-                )
-    
+            resolved = self.resolver.resolve(imp.module, file_path, level=imp.level)
+            targets = [resolved] if resolved.is_internal and resolved.resolved_path else []
+            if imp.names:  # from X import a  ->  X/a.py too, when a is a submodule
+                targets += self.resolver.resolve_submodules(imp.module, file_path, imp.level, imp.names)
+
+            for target in targets:
+                if self._included(target.resolved_path):
+                    self._add_edge(rel_source, target.resolved_path, imp)
+
+    def _add_edge(self, rel_source: str, target_path: Path, imp) -> None:
+        rel_target = str(target_path.relative_to(self.project_root))
+        if rel_target == rel_source:
+            return  # `from . import x` inside pkg/__init__.py resolving to itself
+        self.edges.append(DependencyEdge(
+            source=rel_source,
+            target=rel_target,
+            import_type='relative' if imp.is_relative else 'from' if imp.names else 'import',
+            is_type_checking=imp.is_type_checking,
+            is_local=imp.is_local,
+            line_number=imp.line_number,
+            names=imp.names,
+        ))
+        self.graph.add_edge(
+            rel_source,
+            rel_target,
+            type_checking=imp.is_type_checking,
+            local=imp.is_local,
+            line=imp.line_number,
+        )
+
     def get_edge_info(self, source: str, target: str) -> Optional[DependencyEdge]:
         """Get detailed info about an edge."""
         for edge in self.edges:
