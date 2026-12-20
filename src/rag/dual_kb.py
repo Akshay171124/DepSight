@@ -329,16 +329,22 @@ class DualKnowledgeRAG:
     def _ensure_persistent_embeddings(self):
         """Compute embeddings for persistent chunks if not already loaded.
 
-        At most MAX_ONDEMAND_EMBEDDINGS chunks are embedded. Chunks beyond the
-        cap are dropped from the searchable set, so every searchable chunk has
-        exactly one embedding.
+        At most MAX_ONDEMAND_EMBEDDINGS chunks are embedded. Above the cap, an
+        evenly spaced subset is kept and the rest are dropped from the
+        searchable set, so every searchable chunk has exactly one embedding.
         """
         if self._persistent_chunks and not self._persistent_embeddings:
             max_embeddings = self.MAX_ONDEMAND_EMBEDDINGS
             if len(self._persistent_chunks) > max_embeddings:
-                print(f"⚠️ Computing embeddings for {max_embeddings:,} chunks (limited from "
+                print(f"⚠️ Computing embeddings for {max_embeddings:,} chunks (spread across "
                       f"{len(self._persistent_chunks):,} for speed); the rest will not be searched...")
-                self._persistent_chunks = self._persistent_chunks[:max_embeddings]
+                # Spread the subset evenly across the corpus. The chunks are in
+                # file-walk order, so the first N would cover only a few packages.
+                total = len(self._persistent_chunks)
+                self._persistent_chunks = [
+                    self._persistent_chunks[(i * total) // max_embeddings]
+                    for i in range(max_embeddings)
+                ]
                 self.stats["persistent_chunks_loaded"] = len(self._persistent_chunks)
             else:
                 print(f"Computing embeddings for {len(self._persistent_chunks):,} persistent chunks...")

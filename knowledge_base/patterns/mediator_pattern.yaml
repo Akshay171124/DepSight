@@ -1,7 +1,7 @@
 pattern_id: mediator_pattern
 title: Introduce Mediator to Break Cycle
 anti_pattern: circular_dependency
-refactoring_strategy: mediator
+refactoring_strategy: mediator_pattern
 complexity: high
 framework: generic
 

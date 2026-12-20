@@ -86,13 +86,14 @@ def test_retrieve_with_capped_persistent_embeddings(tmp_path):
     rag.encoder = FakeEncoder()
     rag.DEFAULT_PERSISTENT_DB = tmp_path  # keep the cache file out of the repo
     rag.MAX_ONDEMAND_EMBEDDINGS = 3
-    rag._persistent_chunks = [_kb_chunk(i) for i in range(5)]
-    rag._persistent_total = 5
+    rag._persistent_chunks = [_kb_chunk(i) for i in range(9)]
+    rag._persistent_total = 9
 
-    context = rag.retrieve("query", n_code=5, n_patterns=0)
+    context = rag.retrieve("query", n_code=9, n_patterns=0)
 
+    # The searchable subset is spread evenly across the corpus, not its first N chunks.
     retrieved = {c.chunk_id for c in context.code_chunks}
-    assert retrieved == {"kb::0", "kb::1", "kb::2"}
+    assert retrieved == {"kb::0", "kb::3", "kb::6"}
     assert not (tmp_path / "code_embeddings.pkl").exists()
 
 

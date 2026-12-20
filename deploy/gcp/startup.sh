@@ -13,10 +13,10 @@ apt-get install -y docker.io docker-compose git
 systemctl start docker
 systemctl enable docker
 
-# Clone repository (replace with your repo URL)
+# Clone repository into the directory name used below
 cd /opt
 if [ ! -d "circular-dependency-detective" ]; then
-    git clone https://github.com/YOUR_REPO/circular-dependency-detective.git
+    git clone https://github.com/Akshay171124/DepSight.git circular-dependency-detective
 fi
 cd circular-dependency-detective
 
