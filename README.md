@@ -1,6 +1,6 @@
 # DepSight
 
-DepSight finds circular imports in Python projects and helps you understand and fix them. It parses every `.py` file with Python's `ast` module, resolves each import to a file inside the project, builds a directed dependency graph with NetworkX, and reports each group of mutually dependent files (a strongly connected component) as one cycle, together with an example import chain and a severity score. You can use it from a command-line tool (`cdd`) or a Streamlit web app. Optional LLM features answer questions about the cycles and draft fixes. They run on a local [Ollama](https://ollama.com) model, and their prompts are grounded by a small retrieval-augmented generation (RAG) pipeline that embeds your project's code and a library of 37 refactoring patterns.
+DepSight finds circular imports in Python projects and helps you understand and fix them. It parses every `.py` file with Python's `ast` module, resolves each import to a file inside the project, builds a directed dependency graph with NetworkX, and reports each group of mutually dependent files (a strongly connected component) as one cycle, together with an example import chain and a severity score. You can use it from a command-line tool (`cdd`) or a Streamlit web app. Optional LLM features answer questions about the cycles and draft fixes. They run on a local [Ollama](https://ollama.com) model (the default) or on Claude through the Anthropic API, and their prompts are grounded by a small retrieval-augmented generation (RAG) pipeline that embeds your project's code and a library of 37 refactoring patterns.
 
 > The package, Docker image and CLI still use the project's earlier name, **Circular Dependency Detective** (`cdd`).
 
@@ -31,7 +31,7 @@ flowchart LR
         RET["In-memory cosine<br/>retrieval<br/>src/rag/dual_kb.py"]
     end
 
-    LLM["Ollama<br/>(default codellama:13b)"]
+    LLM["LLM provider (LLM_PROVIDER)<br/>Ollama, default codellama:13b<br/>or Anthropic, default claude-opus-5-5"]
     FEAT["Chat · explanations ·<br/>auto-fix drafts"]
 
     IN --> CLI & UI & API
@@ -68,8 +68,8 @@ Built with Typer. The entry point is `cdd`; `python -m src.cli` works too.
 |---|---|---|
 | `analyze PATH` | `-o, --output FILE` (JSON) · `-v, --verbose` · `--exclude-tests` | Builds the graph, finds and scores cycles, and prints a table. `-v` lists every import in each cycle with its line number and `TYPE_CHECKING`/local flags. `-o` writes the results as JSON (the same JSON `POST /analyze` returns). |
 | `visualize PATH` | `-o, --output FILE` (default `dependency_graph.html`) | Writes an interactive HTML graph with files in cycles highlighted. The page loads vis-network from unpkg, so viewing it needs an internet connection. |
-| `explain PATH` | `-c, --cycle-id N` (default 1) · `-p, --patterns DIR` | Asks the LLM to explain one cycle, using retrieved code and patterns: root cause, impact, a recommended fix citing patterns, a step-by-step plan and verification steps. It also loads the Django corpus (see [RAG pipeline](#rag-pipeline-srcrag-srcparserchunkerpy-srcknowledge)), so expect a slow first query on CPU. |
-| `chat PATH` | — | Interactive question-and-answer session about the project's cycles, using RAG and Ollama. Type `stats` to see index sizes, `quit` to exit. |
+| `explain PATH` | `-c, --cycle-id N` (default 1) · `-p, --patterns DIR` | Asks the LLM to explain one cycle, using retrieved code and patterns: root cause, impact, a recommended fix citing patterns, a step-by-step plan and verification steps. After the explanation it prints the provider, model, the LLM call's latency and its input/output token counts. It also loads the Django corpus (see [RAG pipeline](#rag-pipeline-srcrag-srcparserchunkerpy-srcknowledge)), so expect a slow first query on CPU. |
+| `chat PATH` | — | Interactive question-and-answer session about the project's cycles, using RAG and the configured LLM. Type `stats` to see index sizes, `quit` to exit. |
 | `init-patterns` | `-o, --output DIR` (default `knowledge_base/patterns`) | Writes three starter pattern YAML files. |
 
 ### Web UI (`src/web/streamlit_app.py`)
@@ -84,7 +84,7 @@ A Streamlit app with five tabs:
 4. **Fix Suggestions:** pick a cycle and a strategy. The LLM rewrites the importing files to use a lazy import or a `TYPE_CHECKING` guard and shows a unified diff. Files over 5,000 characters are skipped, with a note saying so. "Apply Fix" writes a fix to disk only if the LLM's output parses as Python; otherwise the file is left unchanged and the error is shown.
 5. **AI Assistant:** chat about the analyzed project. Answers show which code chunks and patterns were retrieved, with GitHub links. A checkbox (off by default) also loads a sample of the Django corpus.
 
-The sidebar sets the Ollama model (default `OLLAMA_MODEL`, else `codellama:13b`) and whether test files are included (off by default).
+The sidebar sets the LLM provider (default `LLM_PROVIDER`, else Ollama), the model (default `OLLAMA_MODEL` or `ANTHROPIC_MODEL`), and whether test files are included (off by default). Fix Suggestions and the AI Assistant use the provider and model chosen there.
 
 ### API (`src/web/app.py`)
 
@@ -109,18 +109,36 @@ Limits on `POST /analyze`:
   - *Optional Django corpus:* `persistent_db/code_chunks.pkl` holds 42,660 chunks from the Django repository, built by `python -m src.database.persistent_store`.
 - **Embedding model:** sentence-transformers `all-MiniLM-L6-v2`. It runs on CUDA if available, otherwise on the CPU.
 - **Vector store:** none. Embeddings are kept in memory and ranked by cosine similarity with numpy. `DualKnowledgeRAG` has a ChromaDB code path, but every caller disables it and it never stores or queries anything.
-- **How retrieval is used:** for each chat question, the top 5 code chunks and top 2 patterns are inserted into the prompt sent to Ollama. `cdd explain` builds its query from the cycle (files, chain, severity) and inserts the top-scoring code chunks (twice as many as there are files in the cycle, at most 10) plus the top 3 patterns. The prompts ask the model to cite the patterns they rely on.
+- **How retrieval is used:** for each chat question, the top 5 code chunks and top 2 patterns are inserted into the prompt sent to the LLM. `cdd explain` builds its query from the cycle (files, chain, severity) and inserts the top-scoring code chunks (twice as many as there are files in the cycle, at most 10) plus the top 3 patterns. The prompts ask the model to cite the patterns they rely on.
 - **Django corpus embeddings:** `persistent_db/code_embeddings.pkl` is not in the repository. Without it, the first query embeds 5,000 chunks spread evenly across the corpus, and only those are searched. Run `python -m src.database.precompute_embeddings` once to embed and cache all of them.
 
 ### LLM backend (`src/llm/`)
 
-`OllamaLLM` calls Ollama's `/api/generate` endpoint with temperature 0.3. `get_llm()` reads these variables:
-- `ENVIRONMENT`: `local`, `gcp`, `production` or `dev`
-- `OLLAMA_HOST`: default `http://localhost:11434`
-- `OLLAMA_MODEL`: default `codellama:13b`
-- `OLLAMA_TIMEOUT`: seconds, default 120
+`get_llm()` in `factory.py` returns one of two providers that share the `BaseLLM` interface. `chat`, `explain`, the auto-fixer and the Streamlit app all go through it.
 
-Ollama is the only backend that's implemented.
+| Provider | Class | How it calls the model |
+|---|---|---|
+| `ollama` (default) | `OllamaLLM` (`ollama.py`) | Ollama's `/api/generate` endpoint over httpx, temperature 0.3 |
+| `anthropic` | `AnthropicLLM` (`claude.py`) | The official `anthropic` Python SDK, Messages API. For models that support it (`claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-fable-5-1`, `claude-fable-5-2`), requests opt into server-side refusal fallbacks (`fallbacks: "default"`), so a request a safety classifier declines is re-run on a fallback model instead of returning nothing. |
+
+Settings (environment variables):
+
+| Variable | Default | Used by |
+|---|---|---|
+| `LLM_PROVIDER` | `ollama` | both: `ollama` or `anthropic` |
+| `LLM_MAX_RETRIES` | `2` | both: retries after a failed request, with exponential backoff (0.5 s doubling, capped at 8 s) |
+| `OLLAMA_HOST` | `http://localhost:11434` | Ollama |
+| `OLLAMA_MODEL` | `codellama:13b` | Ollama |
+| `OLLAMA_TIMEOUT` | `120` | Ollama: seconds to wait for one response |
+| `ANTHROPIC_API_KEY` | — | Anthropic: read by the SDK. A profile from `ant auth login` also works. |
+| `ANTHROPIC_MODEL` | `claude-opus-5-5` | Anthropic |
+| `ANTHROPIC_TIMEOUT` | `120` | Anthropic: seconds to wait for one response |
+| `ANTHROPIC_EFFORT` | `medium` | Anthropic: `low`, `medium`, `high`, `xhigh` or `max`. Set it to an empty string for a model that doesn't accept `effort`. |
+| `ENVIRONMENT` | `local` | validated (`local`, `dev`, `gcp`, `production`), but doesn't change the provider |
+
+**Retries.** Ollama requests are retried on connection errors, HTTP 429 and 5xx. A read timeout is *not* retried, so a slow model still fails once after `OLLAMA_TIMEOUT`, as before. Anthropic requests use the SDK's own retries: 408, 409, 429, 5xx, connection errors and timeouts, honouring `retry-after`.
+
+**Errors** name the provider and the exception type, for example `Ollama ReadTimeout: no response within 120 s` or `Anthropic AuthenticationError 401: invalid x-api-key`, followed by a hint for that provider.
 
 ## Setup and running
 
@@ -130,7 +148,7 @@ These steps were run on macOS with Python 3.11. The Docker and GCP steps under [
 
 - Python 3.10 or newer (the code uses `X | None` syntax and `sys.stdlib_module_names`)
 - `git`, used by the Streamlit app's GitHub input
-- [Ollama](https://ollama.com), only for the LLM features (`chat`, `explain`, Fix Suggestions, AI Assistant)
+- For the LLM features only (`chat`, `explain`, Fix Suggestions, AI Assistant): either [Ollama](https://ollama.com), or an Anthropic API account (an `ANTHROPIC_API_KEY`, or a sign-in with the [`ant` CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart))
 
 ### Install
 
@@ -153,7 +171,7 @@ cdd analyze test_circular_project -v     # larger sample project with an 8-file 
 
 The first command that uses embeddings (`chat`, `explain`, the AI Assistant) downloads `all-MiniLM-L6-v2` from Hugging Face.
 
-### LLM features (Ollama)
+### LLM features with Ollama (default)
 
 ```bash
 ollama pull codellama:13b
@@ -170,7 +188,18 @@ export OLLAMA_HOST=http://localhost:11434
 export OLLAMA_TIMEOUT=600          # seconds; raise it on a machine where the model runs slowly
 ```
 
-Without Ollama running, `chat` and `explain` still retrieve context, but the LLM call fails with `ConnectError: All connection attempts failed`.
+Without Ollama running, `chat` and `explain` still retrieve context, but the LLM call fails, after 2 retries, with `Ollama ConnectError: All connection attempts failed (after 3 attempts)`.
+
+### LLM features with Anthropic (Claude)
+
+```bash
+ant auth login                    # browser sign-in; or: export ANTHROPIC_API_KEY=...
+export LLM_PROVIDER=anthropic
+export ANTHROPIC_MODEL=claude-opus-5-5   # the default; any model your account can use
+cdd explain test_circular_project --cycle-id 1
+```
+
+For the Streamlit app, set the key (or sign in) in the shell that runs `streamlit`, then pick **Anthropic (Claude)** in the sidebar. Without credentials the call fails with `Anthropic TypeError: "Could not resolve authentication method. …"`. [docs/provider-comparison.md](docs/provider-comparison.md) has one measured `cdd explain` run per provider.
 
 ### Web UI
 
@@ -188,7 +217,7 @@ curl -F "file=@project.zip" http://localhost:8000/analyze
 ### Tests
 
 ```bash
-pytest                                   # 56 tests; no Ollama or model download needed
+pytest                                   # 83 tests; no Ollama, API key, network or model download needed
 ```
 
 ## Deployment
@@ -237,7 +266,7 @@ src/
 ├── scoring/            # 0–100 severity scoring
 ├── rag/                # Embeddings and in-memory retrieval
 ├── knowledge/          # Pattern schemas and YAML loader
-├── llm/                # Ollama client and factory
+├── llm/                # LLM providers (Ollama, Anthropic) and factory
 ├── explainer/          # Prompt templates for cycle explanations
 ├── visualization/      # Standalone HTML graph
 ├── database/           # Builds the Django chunk corpus and precomputes embeddings
@@ -274,14 +303,19 @@ This repository is a fork of [ritikmahy5/Code-Circular-Dependency-Detection](htt
 **LLM and RAG**
 - Without `persistent_db/code_embeddings.pkl` (not committed), only 5,000 of the 42,660 Django chunks (an even spread) are searchable.
 - The persistent store and embeddings are loaded with `pickle`, so only use database files you trust.
-- On a machine with little free memory, a large model can be slower than the default 120 s `OLLAMA_TIMEOUT`; the error then shows as `ReadTimeout`. Raise the timeout or use a smaller model.
+- On a machine with little free memory, a large model can be slower than the default 120 s `OLLAMA_TIMEOUT`; the error then shows as `Ollama ReadTimeout`. Raise the timeout or use a smaller model.
+- With the Anthropic provider, the prompts, which include your project's source code and the retrieved Django chunks, are sent to Anthropic's API, and each call is billed to the account behind the key. Use Ollama for code that must stay on your machine.
+- The Anthropic SDK retries timeouts, so a request that keeps timing out can take up to `ANTHROPIC_TIMEOUT` × (`LLM_MAX_RETRIES` + 1) before it fails.
+- Anthropic replies are capped at 16,000 output tokens. A reply that hits the cap is used as it is; `cdd explain` shows `stop: max_tokens` in that case.
+- The models that get refusal fallbacks are a fixed list in `src/llm/claude.py`; other models are called without them.
 - The auto-fixer replaces whole files with the LLM's output, so it only handles files up to 5,000 characters. A reply that isn't valid Python is refused, but a valid one is written as-is: review the diff first. The "Extract Interface" and "Merge Modules" strategies produce no fixes.
 
 **Web UI and API**
-- Neither the Streamlit app nor the API has authentication or rate limiting. A public deployment lets anyone run analyses, clone from the allowed hosts and, if Ollama is configured, use the LLM.
+- Neither the Streamlit app nor the API has authentication or rate limiting. A public deployment lets anyone run analyses, clone from the allowed hosts and use the configured LLM, which with Anthropic means spending from the deployment's API account.
 - The graph page loads vis-network from unpkg, so it needs an internet connection.
 
 **Project hygiene**
 - No code loads `.env` files; the variables in `.env.example` must be exported in the shell.
+- `docker-compose.yml` and `deploy.sh` configure only Ollama. To use Anthropic there, add `LLM_PROVIDER` and `ANTHROPIC_API_KEY` to the service's environment (from a secret store, not the image).
 - The Dockerfile, compose files and GCP scripts have only been checked statically (`bash -n`, `docker compose config`); no image has been built and nothing has been deployed while writing this README.
 - The older docs (`GCP_DEPLOYMENT.md`, `DEPLOYMENT_QUICKSTART.md`, `GPU_OPTIMIZATION.md`, `GPU_SETUP_SUMMARY.md`, `DOCKER_INSTRUCTIONS.md`, `docs/architecture.txt`) carry a note pointing here; their claims that contradicted the code were corrected, but they were not rewritten.
